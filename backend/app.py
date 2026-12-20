@@ -32,38 +32,24 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
     # 1. Đọc ảnh từ bytes gửi lên
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     img_np = np.array(img)
-    orig_h, orig_w = img_np.shape[:2]
 
-    # 2. Chuyển ảnh xám & làm mượt để loại bỏ nhiễu hạt, nét mảnh
+    # 2. Chuyển sang ảnh xám để tìm và cắt bỏ viền đen xung quanh hộp sọ
     gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
     gray = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    # Hạ ngưỡng xuống 25 để bắt trọn phần hộp sọ kể cả vùng hơi tối
-    thresh = cv2.threshold(gray, 25, 255, cv2.THRESH_BINARY)[1]
+    thresh = cv2.threshold(gray, 45, 255, cv2.THRESH_BINARY)[1]
+    thresh = cv2.erode(thresh, None, iterations=2)
+    thresh = cv2.dilate(thresh, None, iterations=2)
 
-    # Mở (erode -> dilate) mạnh hơn để xóa sạch các khung vuông/chữ mảnh ở góc ảnh
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel, iterations=2)
-    thresh = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel, iterations=2)
-
-    # 3. Tìm contour lớn nhất (chính là hộp sọ / vùng não)
     contours, _ = cv2.findContours(thresh.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if contours:
         c = max(contours, key=cv2.contourArea)
-        area = cv2.contourArea(c)
-        # Chỉ cắt khi vùng não chiếm diện tích hợp lý (> 5% diện tích ảnh)
-        if area > (orig_h * orig_w * 0.05):
-            x, y, w, h = cv2.boundingRect(c)
-            # Nới nhẹ 2% viền xung quanh để không bị cắt sát quá mất chi tiết sọ
-            pad_x = int(w * 0.02)
-            pad_y = int(h * 0.02)
-            x1 = max(0, x - pad_x)
-            y1 = max(0, y - pad_y)
-            x2 = min(orig_w, x + w + pad_x)
-            y2 = min(orig_h, y + h + pad_y)
-            img_np = img_np[y1:y2, x1:x2]
+        x, y, w, h = cv2.boundingRect(c)
+        # Chỉ cắt khi vùng tìm được đủ lớn để tránh cắt nhầm nhiễu
+        if w > 50 and h > 50:
+            img_np = img_np[y:y+h, x:x+w]
 
-    # 4. Pad thêm viền đen thành hình vuông giữ đúng tỉ lệ
+    # 3. Pad thêm viền đen thành hình vuông để không bị méo ảnh khi resize
     h, w = img_np.shape[:2]
     max_side = max(h, w)
     square_img = np.zeros((max_side, max_side, 3), dtype=np.uint8)
@@ -71,7 +57,7 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
     x_offset = (max_side - w) // 2
     square_img[y_offset:y_offset+h, x_offset:x_offset+w] = img_np
 
-    # 5. Resize về đúng 224x224 và chuẩn hóa pixel giống lúc train
+    # 4. Resize về đúng 224x224 và chuẩn hóa giống lúc train
     resized = cv2.resize(square_img, target_size, interpolation=cv2.INTER_AREA)
     img_array = resized.astype(np.float32) / 255.0
     img_array = np.expand_dims(img_array, axis=0)
