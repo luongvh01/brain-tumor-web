@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phân loại u não MRI</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #f1f5f9; display: flex; justify-content: center; padding: 40px 16px; margin: 0; }
+    .card { background: #fff; padding: 28px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); max-width: 480px; width: 100%; text-align: center; }
+    h2 { margin-top: 0; color: #0f172a; }
+    p.sub { color: #64748b; font-size: 14px; margin-bottom: 20px; }
+    input[type="file"] { margin-bottom: 16px; width: 100%; }
+    img#preview { max-width: 100%; max-height: 260px; border-radius: 10px; margin-bottom: 16px; border: 1px solid #e2e8f0; display: none; }
+    button { width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    #result { margin-top: 20px; text-align: left; }
+    .main-res { background: #eff6ff; border: 1px solid #bfdbfe; padding: 12px; border-radius: 8px; color: #1e3a8a; font-weight: 600; margin-bottom: 12px; }
+    .bar-wrap { margin-bottom: 8px; font-size: 13px; }
+    .bar-bg { background: #e2e8f0; border-radius: 6px; height: 8px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { background: #2563eb; height: 100%; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Phân loại ảnh MRI u não</h2>
+    <p class="sub">Mô hình: MobileNetV2 (4 lớp: glioma, meningioma, notumor, pituitary)</p>
+    <input type="file" id="imageInput" accept="image/*" />
+    <img id="preview" alt="Xem trước ảnh MRI" />
+    <button id="predictBtn" onclick="predict()">Phân tích ảnh</button>
+    <div id="result"></div>
+  </div>
+
+  <script>
+    // Sau khi triển khai Render ở Bước 4, bạn sẽ thay link này bằng link Render của bạn
+    const API_URL = "https://LINK-RENDER-CUA-BAN.onrender.com/predict";
+
+    document.getElementById("imageInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        const img = document.getElementById("preview");
+        img.src = URL.createObjectURL(file);
+        img.style.display = "inline-block";
+        document.getElementById("result").innerHTML = "";
+      }
+    });
+
+    async function predict() {
+      const fileInput = document.getElementById("imageInput");
+      const btn = document.getElementById("predictBtn");
+      const resultDiv = document.getElementById("result");
+
+      if (!fileInput.files.length) {
+        alert("Vui lòng chọn một ảnh MRI trước!");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      btn.disabled = true;
+      btn.innerText = "Đang phân tích (lần đầu có thể chờ 30-50s)...";
+      resultDiv.innerHTML = "";
+
+      try {
+        const res = await fetch(API_URL, { method: "POST", body: formData });
+        if (!res.ok) throw new Error("Server trả về lỗi");
+        const data = await res.json();
+
+        let html = `<div class="main-res">Kết quả: ${data.label_vi}<br/>Độ tin cậy: ${(data.confidence * 100).toFixed(2)}%</div>`;
+        for (const [cls, prob] of Object.entries(data.probabilities)) {
+          const pct = (prob * 100).toFixed(2);
+          html += `
+            <div class="bar-wrap">
+              <div><b>${cls}</b>: ${pct}%</div>
+              <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+            </div>`;
+        }
+        resultDiv.innerHTML = html;
+      } catch (err) {
+        resultDiv.innerHTML = `<div class="main-res" style="background:#fef2f2;border-color:#fecaca;color:#991b1b;">Lỗi kết nối API! Kiểm tra lại link Render hoặc chờ server khởi động lại.</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Phân tích ảnh";
+      }
+    }
+  </script>
+</body>
+</html>
