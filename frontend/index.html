@@ -3,87 +3,382 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Phân loại u não MRI</title>
+  <meta name="theme-color" content="#f5f8fc" />
+  <meta name="description" content="Công cụ nghiên cứu phân loại ảnh MRI não bằng trí tuệ nhân tạo." />
+  <title>NeuroScan AI — Phân tích MRI não</title>
+  <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: #f1f5f9; display: flex; justify-content: center; padding: 40px 16px; margin: 0; }
-    .card { background: #fff; padding: 28px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); max-width: 480px; width: 100%; text-align: center; }
-    h2 { margin-top: 0; color: #0f172a; }
-    p.sub { color: #64748b; font-size: 14px; margin-bottom: 20px; }
-    input[type="file"] { margin-bottom: 16px; width: 100%; }
-    img#preview { max-width: 100%; max-height: 260px; border-radius: 10px; margin-bottom: 16px; border: 1px solid #e2e8f0; display: none; }
-    button { width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; }
-    button:hover { background: #1d4ed8; }
-    button:disabled { background: #94a3b8; cursor: not-allowed; }
-    #result { margin-top: 20px; text-align: left; }
-    .main-res { background: #eff6ff; border: 1px solid #bfdbfe; padding: 12px; border-radius: 8px; color: #1e3a8a; font-weight: 600; margin-bottom: 12px; }
-    .bar-wrap { margin-bottom: 8px; font-size: 13px; }
-    .bar-bg { background: #e2e8f0; border-radius: 6px; height: 8px; overflow: hidden; margin-top: 4px; }
-    .bar-fill { background: #2563eb; height: 100%; }
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(ellipse at 12% 0%, rgba(219, 234, 254, .55), transparent 34rem),
+        #f5f8fc;
+      color: #172b4d;
+    }
+
+    button, input { font: inherit; }
+    .drop-zone { transition: border-color .2s ease, background-color .2s ease, transform .2s ease; }
+    .drop-zone.is-dragging { border-color: #168a83; background: #effcf9; transform: scale(1.005); }
+    .drop-zone.has-file { border-style: solid; }
+    .spinner {
+      width: 1.1rem;
+      height: 1.1rem;
+      border: 2px solid rgba(255,255,255,.4);
+      border-top-color: #fff;
+      border-radius: 9999px;
+      animation: spin .7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
   </style>
 </head>
-<body>
-  <div class="card">
-    <h2>Phân loại ảnh MRI u não</h2>
-    <p class="sub">Mô hình: MobileNetV2 (4 lớp: glioma, meningioma, notumor, pituitary)</p>
-    <input type="file" id="imageInput" accept="image/*" />
-    <img id="preview" alt="Xem trước ảnh MRI" />
-    <button id="predictBtn" onclick="predict()">Phân tích ảnh</button>
-    <div id="result"></div>
-  </div>
+<body class="min-h-screen antialiased">
+  <header class="border-b border-slate-200/80 bg-white/80">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
+      <a href="#" class="flex items-center gap-3 text-inherit no-underline" aria-label="NeuroScan AI - Trang chủ">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-6 w-6">
+            <path d="M12 3.5v17M3.5 12h17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </span>
+        <span>
+          <span class="block text-base font-bold tracking-tight text-slate-900">NeuroScan <span class="text-teal-700">AI</span></span>
+          <span class="block text-[11px] font-medium tracking-wide text-slate-500">MRI BRAIN RESEARCH</span>
+        </span>
+      </a>
+      <span class="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 sm:inline-flex">
+        <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+        Công cụ nghiên cứu AI
+      </span>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-5 py-9 sm:px-8 sm:py-14">
+    <section class="mx-auto mb-9 max-w-3xl text-center sm:mb-11">
+      <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-teal-100 bg-white/80 px-3 py-1.5 text-xs font-semibold text-teal-800 shadow-sm">
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="h-4 w-4">
+          <path d="M10 2.5 12 7l4.5 2-4.5 2-2 4.5L8 11l-4.5-2L8 7l2-4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+        </svg>
+        Hỗ trợ phân tích hình ảnh y khoa
+      </div>
+      <h1 class="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Phân tích MRI não bằng AI</h1>
+      <p class="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+        Tải ảnh cộng hưởng từ để nhận dự đoán phân loại và xem phân tích xử lý ảnh từ mô hình.
+      </p>
+    </section>
+
+    <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)]">
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-7" aria-labelledby="upload-title">
+        <div class="mb-5 flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-800">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <div>
+            <h2 id="upload-title" class="text-lg font-bold text-slate-900">Tải ảnh MRI</h2>
+            <p class="mt-1 text-sm text-slate-500">Chọn ảnh từ thiết bị hoặc kéo thả vào khung bên dưới.</p>
+          </div>
+        </div>
+
+        <input id="imageInput" type="file" accept="image/*" class="sr-only" aria-label="Chọn ảnh MRI" />
+        <button id="dropZone" type="button" class="drop-zone group flex min-h-52 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center hover:border-teal-600 hover:bg-teal-50/40 focus:outline-none focus:ring-4 focus:ring-teal-100" aria-describedby="upload-help">
+          <span id="uploadIcon" class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white text-teal-700 shadow-sm ring-1 ring-slate-200">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-6 w-6">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span id="dropTitle" class="text-sm font-semibold text-slate-800">Kéo thả ảnh MRI vào đây</span>
+          <span id="upload-help" class="mt-1 text-xs text-slate-500">hoặc nhấn để duyệt tệp trên thiết bị</span>
+          <span class="mt-3 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">Hỗ trợ định dạng ảnh</span>
+        </button>
+
+        <div id="previewWrap" class="mt-4 hidden overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+          <img id="preview" alt="Xem trước ảnh MRI đã chọn" class="mx-auto max-h-80 w-full object-contain" />
+        </div>
+        <p id="fileName" class="mt-2 hidden truncate text-xs text-slate-500" aria-live="polite"></p>
+
+        <div id="errorBox" class="mt-4 hidden rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-5 text-rose-800" role="alert"></div>
+        <div id="loadingBox" class="mt-4 hidden rounded-lg border border-blue-100 bg-blue-50 px-4 py-3" role="status" aria-live="polite">
+          <div class="flex items-center gap-3">
+            <span class="h-5 w-5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-700"></span>
+            <span class="text-sm font-semibold text-blue-900">Đang phân tích ảnh MRI…</span>
+          </div>
+          <p class="ml-8 mt-1 text-xs leading-5 text-blue-800">Máy chủ có thể cần thêm thời gian để khởi động nếu đây là lượt truy cập đầu tiên.</p>
+        </div>
+
+        <button id="predictBtn" type="button" class="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 focus:outline-none focus:ring-4 focus:ring-teal-200 disabled:cursor-not-allowed disabled:opacity-60">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
+            <path d="M12 3.5v17M3.5 12h17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span>Phân tích ảnh MRI</span>
+        </button>
+        <p class="mt-3 text-center text-xs text-slate-500">Ảnh được gửi đến máy chủ để xử lý và trả kết quả.</p>
+      </section>
+
+      <section id="resultPanel" class="min-h-72 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-7" aria-labelledby="result-title" aria-live="polite">
+        <div class="mb-5 flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
+              <path d="M5 19V9m7 10V5m7 14v-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <div>
+            <h2 id="result-title" class="text-lg font-bold text-slate-900">Kết quả phân tích</h2>
+            <p class="mt-1 text-sm text-slate-500">Dự đoán từ mô hình phân loại MRI.</p>
+          </div>
+        </div>
+        <div id="resultContent">
+          <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
+            <span class="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-white text-slate-400 ring-1 ring-slate-200">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
+                <path d="M7 4.5h10A2.5 2.5 0 0 1 19.5 7v10a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 17V7A2.5 2.5 0 0 1 7 4.5Z" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M8 15.5 10 13l2 2 2.5-3 2 3.5H8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <p class="text-sm font-semibold text-slate-700">Kết quả sẽ hiển thị tại đây</p>
+            <p class="mt-1 text-xs leading-5 text-slate-500">Tải ảnh MRI lên và nhấn “Phân tích ảnh MRI” để bắt đầu.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="mx-auto max-w-6xl px-5 pb-7 text-center sm:px-8">
+    <p class="border-t border-slate-200 pt-5 text-xs leading-5 text-slate-500">
+      Kết quả chỉ mang tính chất tham khảo, phục vụ nghiên cứu học thuật, không thay thế chẩn đoán y khoa.
+    </p>
+  </footer>
 
   <script>
-    // Sau khi triển khai Render ở Bước 4, bạn sẽ thay link này bằng link Render của bạn
-    const API_URL = "https://brain-tumor-web-95o4.onrender.com/predict";
+    const API_URL = "https://brain-tumor-web-95c4.onrender.com/predict";
+    const CLASSES = ["glioma", "meningioma", "notumor", "pituitary"];
+    const CLASS_LABELS = {
+      glioma: "U thần kinh đệm",
+      meningioma: "U màng não",
+      notumor: "Không phát hiện u",
+      pituitary: "U tuyến yên"
+    };
 
-    document.getElementById("imageInput").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (file) {
-        const img = document.getElementById("preview");
-        img.src = URL.createObjectURL(file);
-        img.style.display = "inline-block";
-        document.getElementById("result").innerHTML = "";
+    const fileInput = document.getElementById("imageInput");
+    const dropZone = document.getElementById("dropZone");
+    const previewWrap = document.getElementById("previewWrap");
+    const preview = document.getElementById("preview");
+    const fileName = document.getElementById("fileName");
+    const predictBtn = document.getElementById("predictBtn");
+    const errorBox = document.getElementById("errorBox");
+    const loadingBox = document.getElementById("loadingBox");
+    const resultContent = document.getElementById("resultContent");
+    let previewUrl = null;
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    dropZone.setAttribute("aria-haspopup", "dialog");
+    fileInput.addEventListener("change", () => setSelectedFile(fileInput.files[0]));
+
+    ["dragenter", "dragover"].forEach((eventName) => {
+      dropZone.addEventListener(eventName, (event) => {
+        event.preventDefault();
+        dropZone.classList.add("is-dragging");
+      });
+    });
+    ["dragleave", "drop"].forEach((eventName) => {
+      dropZone.addEventListener(eventName, (event) => {
+        event.preventDefault();
+        dropZone.classList.remove("is-dragging");
+      });
+    });
+    dropZone.addEventListener("drop", (event) => {
+      const file = event.dataTransfer.files[0];
+      if (!file) return;
+      if (typeof DataTransfer !== "undefined") {
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        fileInput.files = transfer.files;
       }
+      setSelectedFile(file);
     });
 
-    async function predict() {
-      const fileInput = document.getElementById("imageInput");
-      const btn = document.getElementById("predictBtn");
-      const resultDiv = document.getElementById("result");
+    predictBtn.addEventListener("click", predict);
 
-      if (!fileInput.files.length) {
-        alert("Vui lòng chọn một ảnh MRI trước!");
+    function setSelectedFile(file) {
+      errorBox.classList.add("hidden");
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showError("Tệp đã chọn không phải là ảnh. Vui lòng chọn một ảnh MRI hợp lệ.");
+        fileInput.value = "";
+        return;
+      }
+
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(file);
+      preview.src = previewUrl;
+      previewWrap.classList.remove("hidden");
+      fileName.textContent = file.name;
+      fileName.classList.remove("hidden");
+      dropZone.classList.add("has-file");
+      document.getElementById("dropTitle").textContent = "Đã chọn ảnh MRI";
+      resultContent.innerHTML = `
+        <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
+          <p class="text-sm font-semibold text-slate-700">Sẵn sàng phân tích</p>
+          <p class="mt-1 text-xs leading-5 text-slate-500">Nhấn nút bên trái để gửi ảnh đến mô hình.</p>
+        </div>`;
+    }
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.classList.remove("hidden");
+    }
+
+    function formatPercent(value) {
+      const number = Number(value);
+      if (!Number.isFinite(number)) return 0;
+      return Math.min(100, Math.max(0, number * 100));
+    }
+
+    async function predict() {
+      const file = fileInput.files[0];
+      errorBox.classList.add("hidden");
+      if (!file) {
+        showError("Vui lòng chọn hoặc kéo thả ảnh MRI trước khi phân tích.");
         return;
       }
 
       const formData = new FormData();
-      formData.append("file", fileInput.files[0]);
-
-      btn.disabled = true;
-      btn.innerText = "Đang phân tích (lần đầu có thể chờ 30-50s)...";
-      resultDiv.innerHTML = "";
+      formData.append("file", file);
+      predictBtn.disabled = true;
+      loadingBox.classList.remove("hidden");
 
       try {
-        const res = await fetch(API_URL, { method: "POST", body: formData });
-        if (!res.ok) throw new Error("Server trả về lỗi");
-        const data = await res.json();
-
-        let html = `<div class="main-res">Kết quả: ${data.label_vi}<br/>Độ tin cậy: ${(data.confidence * 100).toFixed(2)}%</div>`;
-        for (const [cls, prob] of Object.entries(data.probabilities)) {
-          const pct = (prob * 100).toFixed(2);
-          html += `
-            <div class="bar-wrap">
-              <div><b>${cls}</b>: ${pct}%</div>
-              <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
-            </div>`;
+        const response = await fetch(API_URL, { method: "POST", body: formData });
+        if (!response.ok) {
+          throw new Error(`Máy chủ trả về lỗi HTTP ${response.status}${response.statusText ? ` (${response.statusText})` : ""}.`);
         }
-        resultDiv.innerHTML = html;
-      } catch (err) {
-        resultDiv.innerHTML = `<div class="main-res" style="background:#fef2f2;border-color:#fecaca;color:#991b1b;">Lỗi kết nối API! Kiểm tra lại link Render hoặc chờ server khởi động lại.</div>`;
+        const data = await response.json();
+        if (!data || typeof data !== "object" || typeof data.label_vi !== "string" ||
+            !Number.isFinite(Number(data.confidence)) || !data.probabilities || typeof data.probabilities !== "object") {
+          throw new Error("Dữ liệu phản hồi từ máy chủ không đúng định dạng mong đợi.");
+        }
+        renderResult(data);
+      } catch (error) {
+        const message = error instanceof TypeError
+          ? "Không thể kết nối đến máy chủ phân tích. Kiểm tra kết nối mạng hoặc thử lại sau khi máy chủ khởi động."
+          : (error.message || "Đã xảy ra lỗi khi phân tích ảnh.");
+        showError(message);
       } finally {
-        btn.disabled = false;
-        btn.innerText = "Phân tích ảnh";
+        loadingBox.classList.add("hidden");
+        predictBtn.disabled = false;
       }
+    }
+
+    function renderResult(data) {
+      resultContent.replaceChildren();
+
+      const summary = document.createElement("div");
+      summary.className = "mb-6 rounded-xl border border-teal-100 bg-teal-50/70 p-4 sm:p-5";
+      const resultLabel = document.createElement("p");
+      resultLabel.className = "text-xs font-bold uppercase tracking-wider text-teal-800";
+      resultLabel.textContent = "Kết quả dự đoán";
+      const label = document.createElement("h3");
+      label.className = "mt-2 text-xl font-bold text-slate-900";
+      label.textContent = data.label_vi;
+      const confidence = document.createElement("p");
+      confidence.className = "mt-2 text-sm text-slate-600";
+      const confidenceValue = formatPercent(data.confidence);
+      confidence.append("Độ tin cậy: ");
+      const confidenceStrong = document.createElement("strong");
+      confidenceStrong.className = "font-bold text-teal-800";
+      confidenceStrong.textContent = `${confidenceValue.toFixed(2)}%`;
+      confidence.append(confidenceStrong);
+      summary.append(resultLabel, label, confidence);
+      resultContent.append(summary);
+
+      const probabilityTitle = document.createElement("h3");
+      probabilityTitle.className = "mb-4 text-sm font-bold text-slate-800";
+      probabilityTitle.textContent = "Xác suất theo từng lớp";
+      resultContent.append(probabilityTitle);
+
+      CLASSES.forEach((className) => {
+        const percentage = formatPercent(data.probabilities[className]);
+        const row = document.createElement("div");
+        row.className = "mb-4 last:mb-0";
+        const line = document.createElement("div");
+        line.className = "mb-1.5 flex items-center justify-between gap-3 text-xs";
+        const name = document.createElement("span");
+        name.className = "font-semibold text-slate-700";
+        name.textContent = CLASS_LABELS[className];
+        const value = document.createElement("span");
+        value.className = "font-semibold tabular-nums text-slate-600";
+        value.textContent = `${percentage.toFixed(2)}%`;
+        const track = document.createElement("div");
+        track.className = "h-2 overflow-hidden rounded-full bg-slate-100";
+        const bar = document.createElement("div");
+        bar.className = `h-full rounded-full transition-all ${className === data.class_name ? "bg-teal-600" : "bg-blue-400"}`;
+        bar.style.width = `${percentage}%`;
+        track.append(bar);
+        line.append(name, value);
+        row.append(line, track);
+        resultContent.append(row);
+      });
+
+      const processing = document.createElement("details");
+      processing.className = "mt-6 overflow-hidden rounded-xl border border-slate-200";
+      const summaryToggle = document.createElement("summary");
+      summaryToggle.className = "cursor-pointer list-none px-4 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-teal-600";
+      summaryToggle.textContent = "Phân tích xử lý ảnh (Auto-Crop & FFT)";
+      processing.append(summaryToggle);
+
+      const images = [];
+      if (typeof data.cropped_preview === "string" && data.cropped_preview.startsWith("data:image/")) {
+        images.push(["Ảnh sau Auto-Crop", data.cropped_preview]);
+      }
+      if (data.fft && typeof data.fft === "object") {
+        [
+          ["LPF — lọc thông thấp", data.fft.lpf],
+          ["HPF — lọc thông cao", data.fft.hpf],
+          ["Magnitude — phổ biên độ", data.fft.magnitude]
+        ].forEach(([title, src]) => {
+          if (typeof src === "string" && src.startsWith("data:image/")) images.push([title, src]);
+        });
+      }
+
+      const imageArea = document.createElement("div");
+      imageArea.className = "grid gap-3 border-t border-slate-200 bg-slate-50 p-4 sm:grid-cols-2";
+      if (images.length) {
+        images.forEach(([title, src]) => {
+          const figure = document.createElement("figure");
+          figure.className = "overflow-hidden rounded-lg border border-slate-200 bg-white p-2";
+          const image = document.createElement("img");
+          image.src = src;
+          image.alt = title;
+          image.loading = "lazy";
+          image.className = "max-h-52 w-full rounded object-contain";
+          const caption = document.createElement("figcaption");
+          caption.className = "pt-2 text-center text-xs font-medium text-slate-600";
+          caption.textContent = title;
+          figure.append(image, caption);
+          imageArea.append(figure);
+        });
+      } else {
+        const empty = document.createElement("p");
+        empty.className = "text-sm text-slate-500 sm:col-span-2";
+        empty.textContent = "Backend không trả về ảnh Auto-Crop hoặc FFT cho lần phân tích này.";
+        imageArea.append(empty);
+      }
+      processing.append(imageArea);
+      resultContent.append(processing);
     }
   </script>
 </body>
