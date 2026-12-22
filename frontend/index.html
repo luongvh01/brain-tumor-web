@@ -90,7 +90,7 @@
           </span>
           <div>
             <h2 id="upload-title" class="text-lg font-bold text-slate-900">Tải ảnh MRI</h2>
-            <p class="mt-1 text-sm text-slate-500">Chọn ảnh từ thiết bị hoặc kéo thả vào khung bên dưới.</p>
+            <p class="mt-1 text-sm text-slate-500">Chọn ảnh MRI để phân tích.</p>
           </div>
         </div>
 
@@ -102,7 +102,7 @@
             </svg>
           </span>
           <span id="dropTitle" class="text-sm font-semibold text-slate-800">Kéo thả ảnh MRI vào đây</span>
-          <span id="upload-help" class="mt-1 text-xs text-slate-500">hoặc nhấn để duyệt tệp trên thiết bị</span>
+          <span id="upload-help" class="mt-1 text-xs text-slate-500">Chọn ảnh từ thiết bị, kéo thả hoặc nhấn Ctrl+V để dán ảnh trực tiếp</span>
           <span class="mt-3 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">Hỗ trợ định dạng ảnh</span>
         </button>
 
@@ -183,10 +183,32 @@
     const loadingBox = document.getElementById("loadingBox");
     const resultContent = document.getElementById("resultContent");
     let previewUrl = null;
+    let selectedFile = null;
 
     dropZone.addEventListener("click", () => fileInput.click());
     dropZone.setAttribute("aria-haspopup", "dialog");
     fileInput.addEventListener("change", () => setSelectedFile(fileInput.files[0]));
+    window.addEventListener("paste", (event) => {
+      const items = event.clipboardData && event.clipboardData.items;
+      if (!items) return;
+
+      for (const item of items) {
+        if (!item.type.startsWith("image/")) continue;
+        const pastedImage = item.getAsFile();
+        if (!pastedImage) continue;
+
+        const file = pastedImage.name
+          ? pastedImage
+          : new File([pastedImage], "pasted-mri.png", {
+            type: pastedImage.type || item.type,
+            lastModified: pastedImage.lastModified
+          });
+        event.preventDefault();
+        fileInput.value = "";
+        setSelectedFile(file);
+        break;
+      }
+    });
 
     ["dragenter", "dragover"].forEach((eventName) => {
       dropZone.addEventListener(eventName, (event) => {
@@ -219,9 +241,11 @@
       if (!file.type.startsWith("image/")) {
         showError("Tệp đã chọn không phải là ảnh. Vui lòng chọn một ảnh MRI hợp lệ.");
         fileInput.value = "";
+        selectedFile = null;
         return;
       }
 
+      selectedFile = file;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       previewUrl = URL.createObjectURL(file);
       preview.src = previewUrl;
@@ -249,7 +273,7 @@
     }
 
     async function predict() {
-      const file = fileInput.files[0];
+      const file = selectedFile;
       errorBox.classList.add("hidden");
       if (!file) {
         showError("Vui lòng chọn hoặc kéo thả ảnh MRI trước khi phân tích.");
