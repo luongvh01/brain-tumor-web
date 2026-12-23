@@ -34,7 +34,16 @@ model = tf.keras.models.load_model("mobilenetv2_brain_tumor.keras", compile=Fals
 
 
 def find_last_conv_layer(keras_model):
-    """Tự động tìm lớp Conv cuối cùng trong MobileNetV2 (kể cả khi bị lồng trong Sequential/Functional)."""
+    """Ưu tiên lấy lớp out_relu của MobileNetV2 để Grad-CAM sắc nét và đúng vùng u hơn."""
+    for layer in reversed(keras_model.layers):
+        if layer.name == "out_relu":
+            return layer.name
+    for layer in reversed(keras_model.layers):
+        if hasattr(layer, "layers"):
+            for sub_layer in reversed(layer.layers):
+                if sub_layer.name == "out_relu":
+                    return (layer.name, sub_layer.name)
+    # Fallback nếu không tìm thấy out_relu
     for layer in reversed(keras_model.layers):
         if isinstance(layer, (tf.keras.layers.Conv2D, tf.keras.layers.DepthwiseConv2D)):
             return layer.name
@@ -133,6 +142,7 @@ def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index:
     heatmap = tf.squeeze(heatmap)
     heatmap = tf.maximum(heatmap, 0) / (tf.math.reduce_max(heatmap) + 1e-8)
     heatmap_np = heatmap.numpy()
+    heatmap_np = np.where(heatmap_np > 0.3, heatmap_np, 0)  # Bỏ nền mờ, chỉ tô vùng tập trung cao
 
     h, w = cropped_rgb.shape[:2]
     heatmap_resized = cv2.resize(heatmap_np, (w, h))
