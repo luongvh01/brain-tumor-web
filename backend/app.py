@@ -10,7 +10,7 @@ import base64
 
 app = FastAPI()
 
-# Cho phép trang web (Cloudflare Pages/Workers) gọi API mà không bị chặn CORS
+# Cho phép trang web (GitHub Pages / Cloudflare Pages) gọi API mà không bị chặn CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,6 +28,24 @@ LABELS_VI = {
 
 # Load mô hình MobileNetV2 mới (đã train với Auto-Crop + CLAHE)
 model = tf.keras.models.load_model("mobilenetv2_brain_tumor.keras", compile=False)
+
+
+def find_last_conv_layer(keras_model):
+    """Tự động tìm lớp Conv cuối cùng trong MobileNetV2 (kể cả khi bị lồng trong Sequential/Functional)."""
+    # 1. Tìm trực tiếp ở lớp ngoài cùng
+    for layer in reversed(keras_model.layers):
+        if isinstance(layer, (tf.keras.layers.Conv2D, tf.keras.layers.DepthwiseConv2D)):
+            return layer.name
+    # 2. Nếu MobileNetV2 bị bọc thành 1 sub-model bên trong
+    for layer in reversed(keras_model.layers):
+        if hasattr(layer, "layers"):
+            for sub_layer in reversed(layer.layers):
+                if isinstance(sub_layer, (tf.keras.layers.Conv2D, tf.keras.layers.DepthwiseConv2D)):
+                    return (layer.name, sub_layer.name)
+    return None
+
+
+LAST_CONV = find_last_conv_layer(model)
 
 
 def auto_crop_and_clahe(img_rgb: np.ndarray, target_size=(224, 224)):
@@ -64,12 +82,76 @@ def auto_crop_and_clahe(img_rgb: np.ndarray, target_size=(224, 224)):
     return img_resized.astype(np.float32), cropped_preview
 
 
+def rgb_to_base64_png(rgb_img: np.ndarray) -> str:
+    bgr = cv2.cvtColor(rgb_img, cv2.COLOR_RGB2BGR)
+    _, buffer = cv2.imencode('.png', bgr)
+    return "data:image/png;base64," + base64.b64encode(buffer).decode('utf-8')
+
+
 def to_base64_png(gray_img: np.ndarray) -> str:
     """Chuẩn hóa ảnh xám về 0..255 và encode thành chuỗi base64 để hiển thị lên web"""
     norm = cv2.normalize(gray_img, None, 0, 255, cv2.NORM_MINMAX)
     norm = norm.astype(np.uint8)
     _, buffer = cv2.imencode('.png', norm)
     return "data:image/png;base64," + base64.b64encode(buffer).decode('utf-8')
+
+
+def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index: int, alpha: float = 0.45):
+    """Tạo ảnh heatmap Grad-CAM chồng lên ảnh MRI đã Auto-Crop."""
+    if LAST_CONV is None:
+        return None
+
+    img_tensor = tf.cast(img_array, tf.float32)
+
+    if isinstance(LAST_CONV, tuple):
+        # Trường hợp MobileNetV2 là sub-model bên trong model chính
+        base_name, conv_name = LAST_CONV
+        base_model = model.get_layer(base_name)
+        grad_base = tf.keras.models.Model(
+            inputs=base_model.inputs,
+            outputs=[base_model.get_layer(conv_name).output, base_model.output]
+        )
+        # Lấy các lớp phía sau base_model
+        base_idx = [l.name for l in model.layers].index(base_name)
+        tail_layers = model.layers[base_idx + 1:]
+
+        with tf.GradientTape() as tape:
+            conv_outputs, x = grad_base(img_tensor, training=False)
+            tape.watch(conv_outputs)
+            for layer in tail_layers:
+                x = layer(x, training=False)
+            class_channel = x[:, pred_index]
+    else:
+        # Trường hợp phẳng (flatten)
+        grad_model = tf.keras.models.Model(
+            inputs=model.inputs,
+            outputs=[model.get_layer(LAST_CONV).output, model.output]
+        )
+        with tf.GradientTape() as tape:
+            conv_outputs, predictions = grad_model(img_tensor, training=False)
+            class_channel = predictions[:, pred_index]
+
+    grads = tape.gradient(class_channel, conv_outputs)
+    if grads is None:
+        return None
+
+    pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
+    conv_outputs = conv_outputs[0]
+    heatmap = conv_outputs @ pooled_grads[..., tf.newaxis]
+    heatmap = tf.squeeze(heatmap)
+    heatmap = tf.maximum(heatmap, 0) / (tf.math.reduce_max(heatmap) + 1e-8)
+    heatmap_np = heatmap.numpy()
+
+    # Resize heatmap khớp kích thước ảnh đã Auto-Crop
+    h, w = cropped_rgb.shape[:2]
+    heatmap_resized = cv2.resize(heatmap_np, (w, h))
+    heatmap_uint8 = np.uint8(255 * heatmap_resized)
+    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
+    heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
+
+    # Chồng heatmap lên ảnh MRI gốc
+    overlay = cv2.addWeighted(cropped_rgb, 1.0 - alpha, heatmap_color_rgb, alpha, 0)
+    return rgb_to_base64_png(overlay)
 
 
 def generate_fft_analysis(cropped_rgb: np.ndarray, cutoff: int = 25) -> dict:
@@ -117,7 +199,10 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
 
 @app.get("/")
 def home():
-    return {"status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + FFT) dang hoat dong!"}
+    return {
+        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + FFT) dang hoat dong!",
+        "gradcam_layer": str(LAST_CONV)
+    }
 
 
 @app.post("/predict")
@@ -129,6 +214,9 @@ async def predict(file: UploadFile = File(...)):
     idx = int(np.argmax(preds))
     class_name = CLASSES[idx]
 
+    # Tạo ảnh bản đồ nhiệt Grad-CAM
+    gradcam_image = generate_gradcam(img_array, cropped, idx)
+
     # Tạo ảnh phân tích FFT để hiển thị thêm trên giao diện
     fft_images = generate_fft_analysis(cropped, cutoff=25)
 
@@ -137,8 +225,7 @@ async def predict(file: UploadFile = File(...)):
         "label_vi": LABELS_VI[class_name],
         "confidence": float(preds[idx]),
         "probabilities": {cls: float(p) for cls, p in zip(CLASSES, preds)},
-        "cropped_preview": "data:image/png;base64," + base64.b64encode(
-            cv2.imencode('.png', cv2.cvtColor(cropped, cv2.COLOR_RGB2BGR))[1]
-        ).decode('utf-8'),
+        "cropped_preview": rgb_to_base64_png(cropped),
+        "gradcam": gradcam_image,
         "fft": fft_images
     }
