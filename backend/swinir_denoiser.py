@@ -43,9 +43,9 @@ def load_swinir():
 
 def denoise_mri(img_bgr: np.ndarray, max_size: int = 256) -> np.ndarray:
   """
-    Nhận ảnh MRI (BGR/Grayscale), khử nhiễu bằng SwinIR và trả về ảnh BGR.
-    Dùng autocast (fp16) để tối ưu VRAM 4GB mà không bị lỗi Half vs Float.
-    """
+  Nhận ảnh MRI (BGR/Grayscale), khử nhiễu bằng SwinIR (FP32) và trả về ảnh BGR.
+  Không dùng autocast (FP16) để tránh tràn số NaN gây ảnh đen trên GTX 1650 Ti.
+  """
   model = load_swinir()
 
   if len(img_bgr.shape) == 3:
@@ -81,15 +81,15 @@ def denoise_mri(img_bgr: np.ndarray, max_size: int = 256) -> np.ndarray:
       .to(DEVICE)
   )
 
+  # Chạy thẳng FP32, không dùng autocast để tránh NaN
   with torch.no_grad():
-    if DEVICE.type == "cuda":
-      with torch.cuda.amp.autocast():
-        output = model(tensor)
-    else:
-      output = model(tensor)
-    output = output.clamp(0, 1)
+    output = model(tensor)
 
-  out_np = (output.squeeze().float().cpu().numpy() * 255.0).round().astype(np.uint8)
+  # Đảm bảo an toàn tuyệt đối: loại bỏ NaN/Inf và giới hạn [0, 1]
+  out_np = output.squeeze().float().cpu().numpy()
+  out_np = np.nan_to_num(out_np, nan=0.0, posinf=1.0, neginf=0.0)
+  out_np = np.clip(out_np, 0.0, 1.0)
+  out_np = (out_np * 255.0).round().astype(np.uint8)
   out_np = out_np[:h, :w]
 
   if scale != 1.0:
