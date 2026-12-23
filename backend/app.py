@@ -8,6 +8,9 @@ from PIL import Image
 import io
 import base64
 
+# Import module khử nhiễu SwinIR (chạy GPU GTX 1650 Ti)
+from swinir_denoiser import denoise_mri, DEVICE as SWINIR_DEVICE
+
 app = FastAPI()
 
 # Cho phép trang web (GitHub Pages / Cloudflare Pages) gọi API mà không bị chặn CORS
@@ -32,11 +35,9 @@ model = tf.keras.models.load_model("mobilenetv2_brain_tumor.keras", compile=Fals
 
 def find_last_conv_layer(keras_model):
     """Tự động tìm lớp Conv cuối cùng trong MobileNetV2 (kể cả khi bị lồng trong Sequential/Functional)."""
-    # 1. Tìm trực tiếp ở lớp ngoài cùng
     for layer in reversed(keras_model.layers):
         if isinstance(layer, (tf.keras.layers.Conv2D, tf.keras.layers.DepthwiseConv2D)):
             return layer.name
-    # 2. Nếu MobileNetV2 bị bọc thành 1 sub-model bên trong
     for layer in reversed(keras_model.layers):
         if hasattr(layer, "layers"):
             for sub_layer in reversed(layer.layers):
@@ -53,7 +54,6 @@ def auto_crop_and_clahe(img_rgb: np.ndarray, target_size=(224, 224)):
     img = img_rgb.astype(np.uint8)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
 
-    # Làm mờ nhẹ để lọc nhiễu trước khi tìm contour hộp sọ
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
     thresh = cv2.threshold(blurred, 45, 255, cv2.THRESH_BINARY)[1]
     thresh = cv2.erode(thresh, None, iterations=2)
@@ -63,14 +63,11 @@ def auto_crop_and_clahe(img_rgb: np.ndarray, target_size=(224, 224)):
     if contours:
         c = max(contours, key=cv2.contourArea)
         x, y, w, h = cv2.boundingRect(c)
-        # Chỉ cắt nếu vùng não đủ lớn (tránh cắt nhầm vào logo)
         if w > img.shape[1] * 0.25 and h > img.shape[0] * 0.25:
             img = img[y:y+h, x:x+w]
 
-    # Lưu bản cropped gốc để hiển thị preview và phân tích FFT
     cropped_preview = img.copy()
 
-    # Cân bằng sáng cục bộ (CLAHE) trên kênh L
     lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -89,7 +86,6 @@ def rgb_to_base64_png(rgb_img: np.ndarray) -> str:
 
 
 def to_base64_png(gray_img: np.ndarray) -> str:
-    """Chuẩn hóa ảnh xám về 0..255 và encode thành chuỗi base64 để hiển thị lên web"""
     norm = cv2.normalize(gray_img, None, 0, 255, cv2.NORM_MINMAX)
     norm = norm.astype(np.uint8)
     _, buffer = cv2.imencode('.png', norm)
@@ -97,21 +93,18 @@ def to_base64_png(gray_img: np.ndarray) -> str:
 
 
 def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index: int, alpha: float = 0.45):
-    """Tạo ảnh heatmap Grad-CAM chồng lên ảnh MRI đã Auto-Crop."""
     if LAST_CONV is None:
         return None
 
     img_tensor = tf.cast(img_array, tf.float32)
 
     if isinstance(LAST_CONV, tuple):
-        # Trường hợp MobileNetV2 là sub-model bên trong model chính
         base_name, conv_name = LAST_CONV
         base_model = model.get_layer(base_name)
         grad_base = tf.keras.models.Model(
             inputs=base_model.inputs,
             outputs=[base_model.get_layer(conv_name).output, base_model.output]
         )
-        # Lấy các lớp phía sau base_model
         base_idx = [l.name for l in model.layers].index(base_name)
         tail_layers = model.layers[base_idx + 1:]
 
@@ -122,7 +115,6 @@ def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index:
                 x = layer(x, training=False)
             class_channel = x[:, pred_index]
     else:
-        # Trường hợp phẳng (flatten)
         grad_model = tf.keras.models.Model(
             inputs=model.inputs,
             outputs=[model.get_layer(LAST_CONV).output, model.output]
@@ -142,20 +134,17 @@ def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index:
     heatmap = tf.maximum(heatmap, 0) / (tf.math.reduce_max(heatmap) + 1e-8)
     heatmap_np = heatmap.numpy()
 
-    # Resize heatmap khớp kích thước ảnh đã Auto-Crop
     h, w = cropped_rgb.shape[:2]
     heatmap_resized = cv2.resize(heatmap_np, (w, h))
     heatmap_uint8 = np.uint8(255 * heatmap_resized)
     heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
     heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
 
-    # Chồng heatmap lên ảnh MRI gốc
     overlay = cv2.addWeighted(cropped_rgb, 1.0 - alpha, heatmap_color_rgb, alpha, 0)
     return rgb_to_base64_png(overlay)
 
 
 def generate_fft_analysis(cropped_rgb: np.ndarray, cutoff: int = 25) -> dict:
-    """Tạo 3 ảnh phân tích miền tần số FFT (LPF, HPF, Log-Magnitude)"""
     gray = cv2.cvtColor(cropped_rgb, cv2.COLOR_RGB2GRAY)
     gray = cv2.resize(gray, (224, 224))
 
@@ -183,25 +172,20 @@ def generate_fft_analysis(cropped_rgb: np.ndarray, cutoff: int = 25) -> dict:
 
 
 def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
-    # 1. Đọc ảnh từ bytes gửi lên
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     img_np = np.array(img)
-
-    # 2. Auto-Crop sát hộp sọ + CLAHE + Resize 224x224
     img_clahe, cropped = auto_crop_and_clahe(img_np, target_size=target_size)
-
-    # 3. Chuẩn hóa theo MobileNetV2 ([-1, 1])
     img_array = mobilenet_preprocess(img_clahe)
     img_array = np.expand_dims(img_array, axis=0)
-
     return img_array, cropped
 
 
 @app.get("/")
 def home():
     return {
-        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + FFT) dang hoat dong!",
-        "gradcam_layer": str(LAST_CONV)
+        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + FFT + SwinIR) dang hoat dong!",
+        "gradcam_layer": str(LAST_CONV),
+        "swinir_device": str(SWINIR_DEVICE)
     }
 
 
@@ -217,8 +201,14 @@ async def predict(file: UploadFile = File(...)):
     # Tạo ảnh bản đồ nhiệt Grad-CAM
     gradcam_image = generate_gradcam(img_array, cropped, idx)
 
-    # Tạo ảnh phân tích FFT để hiển thị thêm trên giao diện
+    # Tạo ảnh phân tích FFT
     fft_images = generate_fft_analysis(cropped, cutoff=25)
+
+    # Khử nhiễu ảnh MRI bằng SwinIR trên GPU (GTX 1650 Ti)
+    cropped_bgr = cv2.cvtColor(cropped, cv2.COLOR_RGB2BGR)
+    denoised_bgr = denoise_mri(cropped_bgr, max_size=256)
+    denoised_rgb = cv2.cvtColor(denoised_bgr, cv2.COLOR_BGR2RGB)
+    denoised_image = rgb_to_base64_png(denoised_rgb)
 
     return {
         "class_name": class_name,
@@ -226,6 +216,7 @@ async def predict(file: UploadFile = File(...)):
         "confidence": float(preds[idx]),
         "probabilities": {cls: float(p) for cls, p in zip(CLASSES, preds)},
         "cropped_preview": rgb_to_base64_png(cropped),
+        "denoised": denoised_image,
         "gradcam": gradcam_image,
         "fft": fft_images
     }

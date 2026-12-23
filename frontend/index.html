@@ -358,15 +358,19 @@
       });
 
       const processing = document.createElement("details");
+      processing.open = true;
       processing.className = "mt-6 overflow-hidden rounded-xl border border-slate-200";
       const summaryToggle = document.createElement("summary");
       summaryToggle.className = "cursor-pointer list-none px-4 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-teal-600";
-      summaryToggle.textContent = "Phân tích xử lý ảnh (Auto-Crop, Grad-CAM & FFT)";
+      summaryToggle.textContent = "Phân tích xử lý ảnh (Auto-Crop, SwinIR, Grad-CAM & FFT)";
       processing.append(summaryToggle);
 
       const images = [];
       if (typeof data.cropped_preview === "string" && data.cropped_preview.startsWith("data:image/")) {
         images.push(["Ảnh sau Auto-Crop", data.cropped_preview]);
+      }
+      if (typeof data.denoised === "string" && data.denoised.startsWith("data:image/")) {
+        images.push(["Ảnh khử nhiễu SwinIR", data.denoised]);
       }
       if (typeof data.gradcam === "string" && data.gradcam.startsWith("data:image/")) {
         images.push(["Bản đồ nhiệt Grad-CAM", data.gradcam]);
@@ -401,7 +405,7 @@
       } else {
         const empty = document.createElement("p");
         empty.className = "text-sm text-slate-500 sm:col-span-2";
-        empty.textContent = "Backend không trả về ảnh Auto-Crop, Grad-CAM hoặc FFT cho lần phân tích này.";
+        empty.textContent = "Backend không trả về ảnh Auto-Crop, SwinIR, Grad-CAM hoặc FFT cho lần phân tích này.";
         imageArea.append(empty);
       }
       processing.append(imageArea);
