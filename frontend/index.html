@@ -29,15 +29,6 @@
     .drop-zone { transition: border-color .2s ease, background-color .2s ease, transform .2s ease; }
     .drop-zone.is-dragging { border-color: #168a83; background: #effcf9; transform: scale(1.005); }
     .drop-zone.has-file { border-style: solid; }
-    .spinner {
-      width: 1.1rem;
-      height: 1.1rem;
-      border: 2px solid rgba(255,255,255,.4);
-      border-top-color: #fff;
-      border-radius: 9999px;
-      animation: spin .7s linear infinite;
-    }
-
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -46,7 +37,7 @@
 </head>
 <body class="min-h-screen antialiased">
   <header class="border-b border-slate-200/80 bg-white/80">
-    <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
+    <div class="mx-auto flex max-w-[1440px] items-center justify-between px-5 py-4 sm:px-8">
       <a href="#" class="flex items-center gap-3 text-inherit no-underline" aria-label="NeuroScan AI - Trang chủ">
         <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-6 w-6">
@@ -66,23 +57,19 @@
     </div>
   </header>
 
-  <main class="mx-auto max-w-6xl px-5 py-9 sm:px-8 sm:py-14">
-    <section class="mx-auto mb-9 max-w-3xl text-center sm:mb-11">
-      <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-teal-100 bg-white/80 px-3 py-1.5 text-xs font-semibold text-teal-800 shadow-sm">
-        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="h-4 w-4">
-          <path d="M10 2.5 12 7l4.5 2-4.5 2-2 4.5L8 11l-4.5-2L8 7l2-4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-        </svg>
-        Hỗ trợ phân tích hình ảnh y khoa
-      </div>
+  <main class="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 sm:py-10">
+    <section class="mx-auto mb-7 max-w-3xl text-center sm:mb-9">
       <h1 class="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Phân tích MRI não bằng AI</h1>
-      <p class="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
-        Tải ảnh cộng hưởng từ để nhận dự đoán phân loại và xem phân tích xử lý ảnh từ mô hình.
+      <p class="mx-auto mt-2.5 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+        Tải ảnh cộng hưởng từ để nhận dự đoán phân loại, bản đồ nhiệt và phân tích xử lý ảnh.
       </p>
     </section>
 
-    <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)]">
-      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-7" aria-labelledby="upload-title">
-        <div class="mb-5 flex items-start gap-3">
+    <!-- LAYOUT 3 CỘT -->
+    <div class="grid items-start gap-5 lg:grid-cols-[minmax(280px,0.95fr)_minmax(340px,1.15fr)_minmax(320px,1.1fr)]">
+      <!-- CỘT 1: Tải ảnh MRI -->
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-6" aria-labelledby="upload-title">
+        <div class="mb-4 flex items-start gap-3">
           <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-800">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
               <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -90,24 +77,23 @@
           </span>
           <div>
             <h2 id="upload-title" class="text-lg font-bold text-slate-900">Tải ảnh MRI</h2>
-            <p class="mt-1 text-sm text-slate-500">Chọn ảnh MRI để phân tích.</p>
+            <p class="mt-0.5 text-sm text-slate-500">Chọn ảnh MRI để phân tích.</p>
           </div>
         </div>
 
         <input id="imageInput" type="file" accept="image/*" class="sr-only" aria-label="Chọn ảnh MRI" />
-        <button id="dropZone" type="button" class="drop-zone group flex min-h-52 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center hover:border-teal-600 hover:bg-teal-50/40 focus:outline-none focus:ring-4 focus:ring-teal-100" aria-describedby="upload-help">
-          <span id="uploadIcon" class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white text-teal-700 shadow-sm ring-1 ring-slate-200">
+        <button id="dropZone" type="button" class="drop-zone group flex min-h-44 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-5 text-center hover:border-teal-600 hover:bg-teal-50/40 focus:outline-none focus:ring-4 focus:ring-teal-100" aria-describedby="upload-help">
+          <span id="uploadIcon" class="mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-white text-teal-700 shadow-sm ring-1 ring-slate-200">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-6 w-6">
               <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </span>
           <span id="dropTitle" class="text-sm font-semibold text-slate-800">Kéo thả ảnh MRI vào đây</span>
-          <span id="upload-help" class="mt-1 text-xs text-slate-500">Chọn ảnh từ thiết bị, kéo thả hoặc nhấn Ctrl+V để dán ảnh trực tiếp</span>
-          <span class="mt-3 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">Hỗ trợ định dạng ảnh</span>
+          <span id="upload-help" class="mt-1 text-xs text-slate-500">Chọn ảnh, kéo thả hoặc nhấn Ctrl+V để dán</span>
         </button>
 
         <div id="previewWrap" class="mt-4 hidden overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
-          <img id="preview" alt="Xem trước ảnh MRI đã chọn" class="mx-auto max-h-80 w-full object-contain" />
+          <img id="preview" alt="Xem trước ảnh MRI đã chọn" class="mx-auto max-h-72 w-full object-contain" />
         </div>
         <p id="fileName" class="mt-2 hidden truncate text-xs text-slate-500" aria-live="polite"></p>
 
@@ -117,53 +103,71 @@
             <span class="h-5 w-5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-700"></span>
             <span class="text-sm font-semibold text-blue-900">Đang phân tích ảnh MRI…</span>
           </div>
-          <p class="ml-8 mt-1 text-xs leading-5 text-blue-800">Máy chủ có thể cần thêm thời gian để khởi động nếu đây là lượt truy cập đầu tiên.</p>
+          <p class="ml-8 mt-1 text-xs leading-5 text-blue-800">Vui lòng chờ mô hình xử lý ảnh và tạo bản đồ nhiệt.</p>
         </div>
 
-        <button id="predictBtn" type="button" class="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 focus:outline-none focus:ring-4 focus:ring-teal-200 disabled:cursor-not-allowed disabled:opacity-60">
+        <button id="predictBtn" type="button" class="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 focus:outline-none focus:ring-4 focus:ring-teal-200 disabled:cursor-not-allowed disabled:opacity-60">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
             <path d="M12 3.5v17M3.5 12h17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
           <span>Phân tích ảnh MRI</span>
         </button>
-        <p class="mt-3 text-center text-xs text-slate-500">Ảnh được gửi đến máy chủ để xử lý và trả kết quả.</p>
+        <p class="mt-2.5 text-center text-xs text-slate-500">Ảnh được gửi đến máy chủ để xử lý và trả kết quả.</p>
       </section>
 
-      <section id="resultPanel" class="min-h-72 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-7" aria-labelledby="result-title" aria-live="polite">
-        <div class="mb-5 flex items-start gap-3">
+      <!-- CỘT 2: Kết quả phân tích + 2 Bản đồ nhiệt -->
+      <section id="resultPanel" class="min-h-72 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-6" aria-labelledby="result-title" aria-live="polite">
+        <div class="mb-4 flex items-start gap-3">
           <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
               <path d="M5 19V9m7 10V5m7 14v-7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
             </svg>
           </span>
           <div>
-            <h2 id="result-title" class="text-lg font-bold text-slate-900">Kết quả phân tích</h2>
-            <p class="mt-1 text-sm text-slate-500">Dự đoán từ mô hình phân loại MRI.</p>
+            <h2 id="result-title" class="text-lg font-bold text-slate-900">Kết quả &amp; Bản đồ nhiệt</h2>
+            <p class="mt-0.5 text-sm text-slate-500">Phân loại và định vị vùng nghi ngờ khối u.</p>
           </div>
         </div>
         <div id="resultContent">
           <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
-            <span class="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-white text-slate-400 ring-1 ring-slate-200">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
-                <path d="M7 4.5h10A2.5 2.5 0 0 1 19.5 7v10a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 17V7A2.5 2.5 0 0 1 7 4.5Z" stroke="currentColor" stroke-width="1.5"/>
-                <path d="M8 15.5 10 13l2 2 2.5-3 2 3.5H8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-              </svg>
-            </span>
             <p class="text-sm font-semibold text-slate-700">Kết quả sẽ hiển thị tại đây</p>
             <p class="mt-1 text-xs leading-5 text-slate-500">Tải ảnh MRI lên và nhấn “Phân tích ảnh MRI” để bắt đầu.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CỘT 3: 5 ảnh xử lý (Auto-Crop, SwinIR, FFT) -->
+      <section id="processingPanel" class="min-h-72 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-6" aria-labelledby="processing-title" aria-live="polite">
+        <div class="mb-4 flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" class="h-5 w-5">
+              <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13Z" stroke="currentColor" stroke-width="1.6"/>
+              <path d="m7.5 15.5 2.5-3 2 2 2.5-3.5 2 4.5h-9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <div>
+            <h2 id="processing-title" class="text-lg font-bold text-slate-900">Phân tích xử lý ảnh</h2>
+            <p class="mt-0.5 text-sm text-slate-500">Auto-Crop, SwinIR &amp; phổ tần số FFT.</p>
+          </div>
+        </div>
+        <div id="processingContent">
+          <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
+            <p class="text-sm font-semibold text-slate-700">Chưa có dữ liệu ảnh xử lý</p>
+            <p class="mt-1 text-xs leading-5 text-slate-500">5 ảnh tiền xử lý và FFT sẽ hiển thị tại đây sau khi phân tích.</p>
           </div>
         </div>
       </section>
     </div>
   </main>
 
-  <footer class="mx-auto max-w-6xl px-5 pb-7 text-center sm:px-8">
+  <footer class="mx-auto max-w-[1440px] px-5 pb-7 text-center sm:px-8">
     <p class="border-t border-slate-200 pt-5 text-xs leading-5 text-slate-500">
       Kết quả chỉ mang tính chất tham khảo, phục vụ nghiên cứu học thuật, không thay thế chẩn đoán y khoa.
     </p>
   </footer>
 
   <script>
+    // Trước khi git push, nhớ đổi lại thành link Cloudflare Tunnel của bạn nhé!
     const API_URL = "https://alike-asylum-usually-ira.trycloudflare.com/predict";
     const CLASSES = ["glioma", "meningioma", "notumor", "pituitary"];
     const CLASS_LABELS = {
@@ -182,6 +186,7 @@
     const errorBox = document.getElementById("errorBox");
     const loadingBox = document.getElementById("loadingBox");
     const resultContent = document.getElementById("resultContent");
+    const processingContent = document.getElementById("processingContent");
     let previewUrl = null;
     let selectedFile = null;
 
@@ -191,12 +196,10 @@
     window.addEventListener("paste", (event) => {
       const items = event.clipboardData && event.clipboardData.items;
       if (!items) return;
-
       for (const item of items) {
         if (!item.type.startsWith("image/")) continue;
         const pastedImage = item.getAsFile();
         if (!pastedImage) continue;
-
         const file = pastedImage.name
           ? pastedImage
           : new File([pastedImage], "pasted-mri.png", {
@@ -244,7 +247,6 @@
         selectedFile = null;
         return;
       }
-
       selectedFile = file;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       previewUrl = URL.createObjectURL(file);
@@ -254,10 +256,16 @@
       fileName.classList.remove("hidden");
       dropZone.classList.add("has-file");
       document.getElementById("dropTitle").textContent = "Đã chọn ảnh MRI";
+
       resultContent.innerHTML = `
         <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
           <p class="text-sm font-semibold text-slate-700">Sẵn sàng phân tích</p>
-          <p class="mt-1 text-xs leading-5 text-slate-500">Nhấn nút bên trái để gửi ảnh đến mô hình.</p>
+          <p class="mt-1 text-xs leading-5 text-slate-500">Nhấn nút “Phân tích ảnh MRI” bên trái để gửi ảnh.</p>
+        </div>`;
+      processingContent.innerHTML = `
+        <div class="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 text-center">
+          <p class="text-sm font-semibold text-slate-700">Chờ kết quả xử lý</p>
+          <p class="mt-1 text-xs leading-5 text-slate-500">5 ảnh Auto-Crop, SwinIR và FFT sẽ hiển thị tại đây.</p>
         </div>`;
     }
 
@@ -270,6 +278,21 @@
       const number = Number(value);
       if (!Number.isFinite(number)) return 0;
       return Math.min(100, Math.max(0, number * 100));
+    }
+
+    function createImageCard(title, src) {
+      const figure = document.createElement("figure");
+      figure.className = "overflow-hidden rounded-lg border border-slate-200 bg-white p-2";
+      const image = document.createElement("img");
+      image.src = src;
+      image.alt = title;
+      image.loading = "lazy";
+      image.className = "max-h-48 w-full rounded object-contain bg-slate-950/5";
+      const caption = document.createElement("figcaption");
+      caption.className = "pt-2 text-center text-xs font-semibold text-slate-700";
+      caption.textContent = title;
+      figure.append(image, caption);
+      return figure;
     }
 
     async function predict() {
@@ -309,37 +332,38 @@
 
     function renderResult(data) {
       resultContent.replaceChildren();
+      processingContent.replaceChildren();
 
+      // --- CỘT 2: KẾT QUẢ PHÂN LOẠI ---
       const summary = document.createElement("div");
-      summary.className = "mb-6 rounded-xl border border-teal-100 bg-teal-50/70 p-4 sm:p-5";
+      summary.className = "mb-5 rounded-xl border border-teal-100 bg-teal-50/70 p-4";
       const resultLabel = document.createElement("p");
       resultLabel.className = "text-xs font-bold uppercase tracking-wider text-teal-800";
       resultLabel.textContent = "Kết quả dự đoán";
       const label = document.createElement("h3");
-      label.className = "mt-2 text-xl font-bold text-slate-900";
+      label.className = "mt-1.5 text-xl font-bold text-slate-900";
       label.textContent = data.label_vi;
       const confidence = document.createElement("p");
-      confidence.className = "mt-2 text-sm text-slate-600";
-      const confidenceValue = formatPercent(data.confidence);
+      confidence.className = "mt-1.5 text-sm text-slate-600";
       confidence.append("Độ tin cậy: ");
       const confidenceStrong = document.createElement("strong");
       confidenceStrong.className = "font-bold text-teal-800";
-      confidenceStrong.textContent = `${confidenceValue.toFixed(2)}%`;
+      confidenceStrong.textContent = `${formatPercent(data.confidence).toFixed(2)}%`;
       confidence.append(confidenceStrong);
       summary.append(resultLabel, label, confidence);
       resultContent.append(summary);
 
       const probabilityTitle = document.createElement("h3");
-      probabilityTitle.className = "mb-4 text-sm font-bold text-slate-800";
+      probabilityTitle.className = "mb-3 text-sm font-bold text-slate-800";
       probabilityTitle.textContent = "Xác suất theo từng lớp";
       resultContent.append(probabilityTitle);
 
       CLASSES.forEach((className) => {
         const percentage = formatPercent(data.probabilities[className]);
         const row = document.createElement("div");
-        row.className = "mb-4 last:mb-0";
+        row.className = "mb-3.5 last:mb-0";
         const line = document.createElement("div");
-        line.className = "mb-1.5 flex items-center justify-between gap-3 text-xs";
+        line.className = "mb-1 flex items-center justify-between gap-3 text-xs";
         const name = document.createElement("span");
         name.className = "font-semibold text-slate-700";
         name.textContent = CLASS_LABELS[className];
@@ -357,26 +381,50 @@
         resultContent.append(row);
       });
 
-      const processing = document.createElement("details");
-      processing.open = true;
-      processing.className = "mt-6 overflow-hidden rounded-xl border border-slate-200";
-      const summaryToggle = document.createElement("summary");
-      summaryToggle.className = "cursor-pointer list-none px-4 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-teal-600";
-      summaryToggle.textContent = "Phân tích xử lý ảnh (Auto-Crop, SwinIR, Grad-CAM, U-Net & FFT)";
-      processing.append(summaryToggle);
+      // --- CỘT 2 (DƯỚI): 2 BẢN ĐỒ NHIỆT ---
+      const heatmaps = [];
+      // U-Net 2D luôn hiển thị vì định vị từng pixel chuẩn xác
+      if (typeof data.heatmap === "string" && data.heatmap.startsWith("data:image/")) {
+        heatmaps.push(["Bản đồ nhiệt U-Net 2D", data.heatmap]);
+      }
+      // Grad-CAM chỉ hiển thị khi phân loại có khối u (ẩn khi notumor để tránh tô lệch sang mô lành)
+      if (data.class_name !== "notumor" && typeof data.gradcam === "string" && data.gradcam.startsWith("data:image/")) {
+        heatmaps.push(["Vùng chú ý Grad-CAM", data.gradcam]);
+      }
 
-      const images = [];
+      const heatmapWrap = document.createElement("div");
+      heatmapWrap.className = "mt-6 border-t border-slate-200 pt-5";
+      const heatmapTitle = document.createElement("h3");
+      heatmapTitle.className = "mb-3 text-sm font-bold text-slate-800";
+      heatmapTitle.textContent = "Bản đồ nhiệt (Định vị khối u)";
+      heatmapWrap.append(heatmapTitle);
+
+      const heatmapGrid = document.createElement("div");
+      heatmapGrid.className = `grid gap-3 ${heatmaps.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"}`;
+      if (heatmaps.length) {
+        heatmaps.forEach(([title, src]) => heatmapGrid.append(createImageCard(title, src)));
+      } else {
+        const empty = document.createElement("p");
+        empty.className = "text-xs text-slate-500";
+        empty.textContent = "Không có bản đồ nhiệt cho lần phân tích này.";
+        heatmapGrid.append(empty);
+      }
+      heatmapWrap.append(heatmapGrid);
+      if (data.class_name === "notumor") {
+        const note = document.createElement("p");
+        note.className = "mt-2.5 text-[11px] leading-4 text-slate-500";
+        note.textContent = "* Đã ẩn Grad-CAM vì mô hình phân loại dự đoán không có u (chỉ giữ U-Net 2D để đối chiếu).";
+        heatmapWrap.append(note);
+      }
+      resultContent.append(heatmapWrap);
+
+      // --- CỘT 3: 5 ẢNH XỬ LÝ (Auto-Crop, SwinIR, FFT) ---
+      const processingImages = [];
       if (typeof data.cropped_preview === "string" && data.cropped_preview.startsWith("data:image/")) {
-        images.push(["Ảnh sau Auto-Crop", data.cropped_preview]);
+        processingImages.push(["Ảnh sau Auto-Crop", data.cropped_preview]);
       }
       if (typeof data.denoised === "string" && data.denoised.startsWith("data:image/")) {
-        images.push(["Ảnh khử nhiễu SwinIR", data.denoised]);
-      }
-      if (typeof data.gradcam === "string" && data.gradcam.startsWith("data:image/")) {
-        images.push(["Bản đồ nhiệt Grad-CAM", data.gradcam]);
-      }
-      if (typeof data.heatmap === "string" && data.heatmap.startsWith("data:image/")) {
-        images.push(["Bản đồ nhiệt U-Net 2D", data.heatmap]);
+        processingImages.push(["Ảnh khử nhiễu SwinIR", data.denoised]);
       }
       if (data.fft && typeof data.fft === "object") {
         [
@@ -384,35 +432,21 @@
           ["HPF — lọc thông cao", data.fft.hpf],
           ["Magnitude — phổ biên độ", data.fft.magnitude]
         ].forEach(([title, src]) => {
-          if (typeof src === "string" && src.startsWith("data:image/")) images.push([title, src]);
+          if (typeof src === "string" && src.startsWith("data:image/")) processingImages.push([title, src]);
         });
       }
 
-      const imageArea = document.createElement("div");
-      imageArea.className = "grid gap-3 border-t border-slate-200 bg-slate-50 p-4 sm:grid-cols-2";
-      if (images.length) {
-        images.forEach(([title, src]) => {
-          const figure = document.createElement("figure");
-          figure.className = "overflow-hidden rounded-lg border border-slate-200 bg-white p-2";
-          const image = document.createElement("img");
-          image.src = src;
-          image.alt = title;
-          image.loading = "lazy";
-          image.className = "max-h-52 w-full rounded object-contain";
-          const caption = document.createElement("figcaption");
-          caption.className = "pt-2 text-center text-xs font-medium text-slate-600";
-          caption.textContent = title;
-          figure.append(image, caption);
-          imageArea.append(figure);
-        });
+      const procGrid = document.createElement("div");
+      procGrid.className = "grid gap-3 sm:grid-cols-2";
+      if (processingImages.length) {
+        processingImages.forEach(([title, src]) => procGrid.append(createImageCard(title, src)));
       } else {
         const empty = document.createElement("p");
         empty.className = "text-sm text-slate-500 sm:col-span-2";
-        empty.textContent = "Backend không trả về ảnh Auto-Crop, SwinIR, Grad-CAM, U-Net hoặc FFT cho lần phân tích này.";
-        imageArea.append(empty);
+        empty.textContent = "Backend không trả về ảnh Auto-Crop, SwinIR hoặc FFT cho lần phân tích này.";
+        procGrid.append(empty);
       }
-      processing.append(imageArea);
-      resultContent.append(processing);
+      processingContent.append(procGrid);
     }
   </script>
 </body>
