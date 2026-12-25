@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 *.pth
 *.keras
+*.pt
+backend/best_unet_2d.pt

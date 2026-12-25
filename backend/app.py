@@ -7,6 +7,8 @@ import cv2
 from PIL import Image
 import io
 import base64
+import torch
+import segmentation_models_pytorch as smp
 
 # Import module khử nhiễu SwinIR (chạy GPU GTX 1650 Ti)
 from swinir_denoiser import denoise_mri, DEVICE as SWINIR_DEVICE
@@ -31,6 +33,17 @@ LABELS_VI = {
 
 # Load mô hình MobileNetV2 mới (đã train với Auto-Crop + CLAHE)
 model = tf.keras.models.load_model("mobilenetv2_brain_tumor.keras", compile=False)
+
+# Load mô hình U-Net 2D (best_unet_2d.pt)
+UNET_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+unet_model = smp.Unet(
+    encoder_name="resnet34",
+    encoder_weights=None,
+    in_channels=3,
+    classes=1,
+).to(UNET_DEVICE)
+unet_model.load_state_dict(torch.load("best_unet_2d.pt", map_location=UNET_DEVICE))
+unet_model.eval()
 
 
 def find_last_conv_layer(keras_model):
@@ -154,6 +167,36 @@ def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index:
     return rgb_to_base64_png(overlay)
 
 
+def generate_unet_heatmap_base64(cropped_rgb: np.ndarray, alpha: float = 0.45) -> str:
+    """Tạo bản đồ nhiệt vùng nghi ngờ khối u bằng mô hình U-Net 2D (best_unet_2d.pt)."""
+    gray = cv2.cvtColor(cropped_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    orig_h, orig_w = gray.shape
+
+    mask = gray > 0
+    if mask.any():
+        mean, std = gray[mask].mean(), gray[mask].std() + 1e-6
+        norm = (gray - mean) / std
+    else:
+        norm = gray
+    norm = np.clip(norm, -5, 5)
+
+    resized = cv2.resize(norm, (224, 224), interpolation=cv2.INTER_LINEAR)
+    inp = np.stack([resized, resized, resized], axis=0)  # (3, 224, 224)
+    tensor = torch.from_numpy(inp).unsqueeze(0).float().to(UNET_DEVICE)
+
+    with torch.no_grad():
+        logits = unet_model(tensor)
+        prob = torch.sigmoid(logits)[0, 0].cpu().numpy()
+
+    prob_resized = cv2.resize(prob, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+    heatmap_uint8 = np.uint8(255 * prob_resized)
+    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
+    heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
+
+    overlay = cv2.addWeighted(cropped_rgb, 1.0 - alpha, heatmap_color_rgb, alpha, 0)
+    return rgb_to_base64_png(overlay)
+
+
 def generate_fft_analysis(cropped_rgb: np.ndarray, cutoff: int = 25) -> dict:
     gray = cv2.cvtColor(cropped_rgb, cv2.COLOR_RGB2GRAY)
     gray = cv2.resize(gray, (224, 224))
@@ -193,9 +236,10 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
 @app.get("/")
 def home():
     return {
-        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + FFT + SwinIR) dang hoat dong!",
+        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + U-Net + FFT + SwinIR) dang hoat dong!",
         "gradcam_layer": str(LAST_CONV),
-        "swinir_device": str(SWINIR_DEVICE)
+        "swinir_device": str(SWINIR_DEVICE),
+        "unet_device": str(UNET_DEVICE)
     }
 
 
@@ -210,6 +254,9 @@ async def predict(file: UploadFile = File(...)):
 
     # Tạo ảnh bản đồ nhiệt Grad-CAM
     gradcam_image = generate_gradcam(img_array, cropped, idx)
+
+    # Tạo ảnh bản đồ nhiệt U-Net 2D (best_unet_2d.pt)
+    unet_heatmap = generate_unet_heatmap_base64(cropped, alpha=0.45)
 
     # Tạo ảnh phân tích FFT
     fft_images = generate_fft_analysis(cropped, cutoff=25)
@@ -228,5 +275,6 @@ async def predict(file: UploadFile = File(...)):
         "cropped_preview": rgb_to_base64_png(cropped),
         "denoised": denoised_image,
         "gradcam": gradcam_image,
+        "heatmap": unet_heatmap,
         "fft": fft_images
     }
