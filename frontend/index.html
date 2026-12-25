@@ -115,7 +115,7 @@
         <p class="mt-2.5 text-center text-xs text-slate-500">Ảnh được gửi đến máy chủ để xử lý và trả kết quả.</p>
       </section>
 
-      <!-- CỘT 2: Kết quả phân tích + 2 Bản đồ nhiệt -->
+      <!-- CỘT 2: Kết quả phân tích + 2 Bản đồ nhiệt + Nút 3D -->
       <section id="resultPanel" class="min-h-72 rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_8px_30px_rgba(27,54,93,.06)] sm:p-6" aria-labelledby="result-title" aria-live="polite">
         <div class="mb-4 flex items-start gap-3">
           <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
@@ -167,8 +167,8 @@
   </footer>
 
   <script>
-    // Trước khi git push, nhớ đổi lại thành link Cloudflare Tunnel của bạn nhé!
-    const API_URL = "https://alike-asylum-usually-ira.trycloudflare.com/predict";
+    // Khi test trên máy: giữ 127.0.0.1:8000. Khi push lên GitHub Pages: đổi lại thành link Cloudflare Tunnel!
+    const API_URL = "https://degrees-perspectives-biggest-authorized.trycloudflare.com/predict";
     const CLASSES = ["glioma", "meningioma", "notumor", "pituitary"];
     const CLASS_LABELS = {
       glioma: "U thần kinh đệm",
@@ -334,9 +334,18 @@
       resultContent.replaceChildren();
       processingContent.replaceChildren();
 
+      // Lưu kết quả mới nhất để trang 3D đọc được
+      try {
+        localStorage.setItem("neuroscan_last_result", JSON.stringify({
+          class_name: data.class_name,
+          label_vi: data.label_vi,
+          confidence: data.confidence
+        }));
+      } catch (e) {}
+
       // --- CỘT 2: KẾT QUẢ PHÂN LOẠI ---
       const summary = document.createElement("div");
-      summary.className = "mb-5 rounded-xl border border-teal-100 bg-teal-50/70 p-4";
+      summary.className = "mb-4 rounded-xl border border-teal-100 bg-teal-50/70 p-4";
       const resultLabel = document.createElement("p");
       resultLabel.className = "text-xs font-bold uppercase tracking-wider text-teal-800";
       resultLabel.textContent = "Kết quả dự đoán";
@@ -352,6 +361,15 @@
       confidence.append(confidenceStrong);
       summary.append(resultLabel, label, confidence);
       resultContent.append(summary);
+
+      // Nút mở mô phỏng 3D (chỉ hiện SAU KHI đã phân tích xong)
+      const view3dBtn = document.createElement("a");
+      view3dBtn.href = "viewer3d.html";
+      view3dBtn.target = "_blank";
+      view3dBtn.rel = "noopener noreferrer";
+      view3dBtn.className = "mb-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-teal-500/30 bg-slate-900 px-4 py-2.5 text-sm font-bold text-teal-300 no-underline shadow-sm transition hover:bg-slate-800";
+      view3dBtn.textContent = "🧊 Xem mô phỏng định vị 3D (360°)";
+      resultContent.append(view3dBtn);
 
       const probabilityTitle = document.createElement("h3");
       probabilityTitle.className = "mb-3 text-sm font-bold text-slate-800";
@@ -383,11 +401,9 @@
 
       // --- CỘT 2 (DƯỚI): 2 BẢN ĐỒ NHIỆT ---
       const heatmaps = [];
-      // U-Net 2D luôn hiển thị vì định vị từng pixel chuẩn xác
       if (typeof data.heatmap === "string" && data.heatmap.startsWith("data:image/")) {
         heatmaps.push(["Bản đồ nhiệt U-Net 2D", data.heatmap]);
       }
-      // Grad-CAM chỉ hiển thị khi phân loại có khối u (ẩn khi notumor để tránh tô lệch sang mô lành)
       if (data.class_name !== "notumor" && typeof data.gradcam === "string" && data.gradcam.startsWith("data:image/")) {
         heatmaps.push(["Vùng chú ý Grad-CAM", data.gradcam]);
       }

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroScan AI — Mô phỏng định vị 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #07111f;
+      color: #e2e8f0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #sceneContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(20, 184, 166, 0.16), transparent 48%),
+        radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.12), transparent 36%),
+        #07111f;
+    }
+    canvas { display: block; outline: none; }
+    input[type="range"] {
+      accent-color: #14b8a6;
+    }
+  </style>
+</head>
+<body>
+  <div class="flex h-screen flex-col lg:flex-row">
+    <!-- KHU VỰC 3D -->
+    <div class="relative flex-1 min-h-[55vh]">
+      <div id="sceneContainer"></div>
+
+      <!-- Header nổi -->
+      <div class="pointer-events-none absolute left-4 right-4 top-4 flex flex-wrap items-start justify-between gap-3">
+        <div class="pointer-events-auto rounded-2xl border border-cyan-500/25 bg-slate-950/75 px-4 py-3 backdrop-blur-md">
+          <div class="flex items-center gap-2.5">
+            <span class="h-2.5 w-2.5 rounded-full bg-teal-400 shadow-[0_0_12px_rgba(45,212,191,0.9)]"></span>
+            <h1 class="text-sm font-bold tracking-wide text-white sm:text-base">
+              NeuroScan AI — 3D Spatial &amp; Tumor Visualization
+            </h1>
+          </div>
+          <p class="mt-1 text-[11px] text-cyan-200/80">
+            Mô phỏng định vị 3D minh họa từ kết quả lát cắt 2D (U-Net 2D) — kéo chuột để xoay 360°, cuộn để zoom.
+          </p>
+        </div>
+
+        <div class="pointer-events-auto flex items-center gap-2">
+          <button id="autoRotateBtn" type="button" class="rounded-xl border border-teal-400/40 bg-teal-500/20 px-3 py-2 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/30">
+            Xoay tự động: BẬT
+          </button>
+          <button id="resetViewBtn" type="button" class="rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800">
+            Đặt lại góc nhìn
+          </button>
+          <button onclick="window.close()" type="button" class="rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800">
+            ✕ Đóng 3D
+          </button>
+        </div>
+      </div>
+
+      <!-- Nhãn trạng thái góc dưới trái -->
+      <div class="pointer-events-none absolute bottom-4 left-4 rounded-xl border border-amber-400/30 bg-amber-950/60 px-3.5 py-2 text-[11px] text-amber-200 backdrop-blur-sm">
+        Lưu ý khoa học: Đây là <strong>mô hình 3D minh họa vị trí</strong> ánh xạ từ ảnh MRI 2D, không phải tái tạo thể tích 3D thật từ dữ liệu DICOM/NIfTI.
+      </div>
+    </div>
+
+    <!-- BẢNG ĐIỀU KHIỂN BÊN PHẢI -->
+    <aside class="w-full overflow-y-auto border-t border-slate-800 bg-slate-950/95 p-5 lg:w-[340px] lg:border-l lg:border-t-0">
+      <h2 class="text-sm font-bold uppercase tracking-wider text-teal-300">Thông số hiển thị</h2>
+
+      <!-- Kết quả phân loại -->
+      <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Kết quả dự đoán (2D)</p>
+        <p id="labelText" class="mt-1 text-lg font-bold text-white">U màng não (Meningioma)</p>
+        <div class="mt-2 flex items-center justify-between text-xs text-slate-300">
+          <span>Độ tin cậy</span>
+          <strong id="confidenceText" class="text-teal-300">92.40%</strong>
+        </div>
+        <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-800">
+          <div id="confidenceBar" class="h-full rounded-full bg-teal-400 transition-all" style="width: 92.4%"></div>
+        </div>
+      </div>
+
+      <!-- Chọn loại u để demo nhanh -->
+      <div class="mt-4 space-y-3">
+        <div>
+          <label for="classSelect" class="mb-1 block text-xs font-semibold text-slate-300">Chế độ minh họa</label>
+          <select id="classSelect" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 outline-none focus:border-teal-400">
+            <option value="glioma">U thần kinh đệm (Glioma)</option>
+            <option value="meningioma" selected>U màng não (Meningioma)</option>
+            <option value="pituitary">U tuyến yên (Pituitary)</option>
+            <option value="notumor">Không phát hiện u (No Tumor)</option>
+          </select>
+        </div>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-3">
+          <p class="text-xs font-bold text-slate-200">Vị trí vùng nghi ngờ (ánh xạ U-Net 2D)</p>
+
+          <div>
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>Trục X (Trái ↔ Phải)</span>
+              <span id="valX">0.62</span>
+            </div>
+            <input id="posX" type="range" min="-1.1" max="1.1" step="0.02" value="0.62" class="mt-1 w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>Trục Y (Dưới ↔ Trên)</span>
+              <span id="valY">0.35</span>
+            </div>
+            <input id="posY" type="range" min="-0.75" max="0.95" step="0.02" value="0.35" class="mt-1 w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>Trục Z (Sau ↔ Trước)</span>
+              <span id="valZ">0.48</span>
+            </div>
+            <input id="posZ" type="range" min="-1.1" max="1.1" step="0.02" value="0.48" class="mt-1 w-full" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>Kích thước vùng đánh dấu</span>
+              <span id="valR">0.24</span>
+            </div>
+            <input id="radius" type="range" min="0.08" max="0.48" step="0.01" value="0.24" class="mt-1 w-full" />
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5 space-y-2">
+          <label class="flex cursor-pointer items-center justify-between text-xs text-slate-300">
+            <span>Hiển thị lưới tọa độ</span>
+            <input id="toggleGrid" type="checkbox" checked class="h-4 w-4 accent-teal-500" />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between text-xs text-slate-300">
+            <span>Hiển thị trục giải phẫu</span>
+            <input id="toggleAxes" type="checkbox" checked class="h-4 w-4 accent-teal-500" />
+          </label>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const CLASS_META = {
+      glioma:     { label: "U thần kinh đệm (Glioma)",   conf: 0.884, x: -0.45, y: 0.28,  z: 0.20,  r: 0.28 },
+      meningioma: { label: "U màng não (Meningioma)",    conf: 0.924, x:  0.62, y: 0.35,  z: 0.48,  r: 0.24 },
+      pituitary:  { label: "U tuyến yên (Pituitary)",    conf: 0.951, x:  0.00, y: -0.48, z: 0.38,  r: 0.18 },
+      notumor:    { label: "Không phát hiện u (No Tumor)", conf: 0.962, x: 0.00, y: 0.00,  z: 0.00,  r: 0.00 }
+    };
+
+    const container = document.getElementById("sceneContainer");
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 100);
+    camera.position.set(3.4, 2.0, 4.4);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 9.0;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.2;
+
+    // Ánh sáng
+    scene.add(new THREE.AmbientLight(0x9bd7ff, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.4);
+    keyLight.position.set(5, 6, 4);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x14b8a6, 0.8);
+    rimLight.position.set(-5, -2, -4);
+    scene.add(rimLight);
+
+    // Lưới nền
+    const gridHelper = new THREE.GridHelper(6.5, 18, 0x1e4e68, 0x0f2a3d);
+    gridHelper.position.y = -1.65;
+    scene.add(gridHelper);
+
+    // Nhóm não 3D cách điệu
+    const brainGroup = new THREE.Group();
+    scene.add(brainGroup);
+
+    const lobeMat = new THREE.MeshPhysicalMaterial({
+      color: 0x67b7dc,
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.35,
+      metalness: 0.1,
+      depthWrite: false
+    });
+    const wireMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.22
+    });
+
+    function createHemisphere(side) {
+      const geo = new THREE.SphereGeometry(1.05, 28, 22);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        z *= 1.32;
+        y *= 0.95;
+        x *= 0.78;
+        const ripple = Math.sin(x * 5.2) * Math.cos(y * 5.0) * Math.sin(z * 4.5) * 0.045;
+        x += ripple; y += ripple; z += ripple;
+        if (side < 0 && x > 0.08) x = 0.08 + (x - 0.08) * 0.2;
+        if (side > 0 && x < -0.08) x = -0.08 + (x + 0.08) * 0.2;
+        pos.setXYZ(i, x, y, z);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, lobeMat);
+      mesh.position.set(side * 0.48, 0.15, 0);
+      const wire = new THREE.Mesh(geo, wireMat);
+      wire.position.copy(mesh.position);
+      brainGroup.add(mesh, wire);
+    }
+
+    createHemisphere(-1);
+    createHemisphere(1);
+
+    // Thân não
+    const stemGeo = new THREE.CylinderGeometry(0.28, 0.19, 1.05, 16);
+    const stem = new THREE.Mesh(stemGeo, lobeMat);
+    stem.position.set(0, -0.95, -0.25);
+    stem.rotation.x = 0.22;
+    brainGroup.add(stem);
+
+    // Nhãn text 3D
+    function makeTextSprite(text, color = "#bae6fd") {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 64;
+      const ctx = c.getContext("2d");
+      ctx.font = "bold 28px Inter, Arial, sans-serif";
+      ctx.fillStyle = color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, 128, 32);
+      const tex = new THREE.CanvasTexture(c);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+      sprite.scale.set(1.2, 0.3, 1);
+      return sprite;
+    }
+
+    // Trục giải phẫu
+    const axesGroup = new THREE.Group();
+    const axisY = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.7, 0), new THREE.Vector3(0, 1.85, 0)]),
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.7 })
+    );
+    const axisX = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-2.0, 0, 0), new THREE.Vector3(2.0, 0, 0)]),
+      new THREE.LineBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.65 })
+    );
+    const supLabel = makeTextSprite("Superior");
+    supLabel.position.set(0, 2.05, 0);
+    const infLabel = makeTextSprite("Inferior");
+    infLabel.position.set(0, -1.9, 0);
+    const leftLabel = makeTextSprite("Left", "#fda4af");
+    leftLabel.position.set(-2.25, 0, 0);
+    const rightLabel = makeTextSprite("Right", "#fda4af");
+    rightLabel.position.set(2.25, 0, 0);
+    axesGroup.add(axisY, axisX, supLabel, infLabel, leftLabel, rightLabel);
+    scene.add(axesGroup);
+
+    // Khối đánh dấu vùng u + halo phát sáng
+    const tumorGroup = new THREE.Group();
+    const tumorCore = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 24, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0xf43f5e,
+        emissive: 0xe11d48,
+        emissiveIntensity: 0.65,
+        roughness: 0.3
+      })
+    );
+    const tumorHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 24, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xfb7185,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false
+      })
+    );
+    tumorGroup.add(tumorCore, tumorHalo);
+    brainGroup.add(tumorGroup);
+
+    // UI Binding
+    const classSelect = document.getElementById("classSelect");
+    const posX = document.getElementById("posX");
+    const posY = document.getElementById("posY");
+    const posZ = document.getElementById("posZ");
+    const radius = document.getElementById("radius");
+    const valX = document.getElementById("valX");
+    const valY = document.getElementById("valY");
+    const valZ = document.getElementById("valZ");
+    const valR = document.getElementById("valR");
+    const labelText = document.getElementById("labelText");
+    const confidenceText = document.getElementById("confidenceText");
+    const confidenceBar = document.getElementById("confidenceBar");
+    const autoRotateBtn = document.getElementById("autoRotateBtn");
+
+    function updateTumorFromUI() {
+      const isNoTumor = classSelect.value === "notumor";
+      const x = parseFloat(posX.value);
+      const y = parseFloat(posY.value);
+      const z = parseFloat(posZ.value);
+      const r = parseFloat(radius.value);
+      valX.textContent = x.toFixed(2);
+      valY.textContent = y.toFixed(2);
+      valZ.textContent = z.toFixed(2);
+      valR.textContent = r.toFixed(2);
+
+      tumorGroup.visible = !isNoTumor;
+      tumorGroup.position.set(x, y, z);
+      tumorGroup.scale.setScalar(r);
+    }
+
+    function applyPreset(cls) {
+      const meta = CLASS_META[cls] || CLASS_META.meningioma;
+      labelText.textContent = meta.label;
+      const pct = (meta.conf * 100).toFixed(2) + "%";
+      confidenceText.textContent = pct;
+      confidenceBar.style.width = pct;
+      posX.value = meta.x;
+      posY.value = meta.y;
+      posZ.value = meta.z;
+      radius.value = meta.r || 0.2;
+      updateTumorFromUI();
+    }
+
+    classSelect.addEventListener("change", () => applyPreset(classSelect.value));
+    [posX, posY, posZ, radius].forEach((el) => el.addEventListener("input", updateTumorFromUI));
+
+    document.getElementById("toggleGrid").addEventListener("change", (e) => { gridHelper.visible = e.target.checked; });
+    document.getElementById("toggleAxes").addEventListener("change", (e) => { axesGroup.visible = e.target.checked; });
+
+    autoRotateBtn.addEventListener("click", () => {
+      controls.autoRotate = !controls.autoRotate;
+      autoRotateBtn.textContent = `Xoay tự động: ${controls.autoRotate ? "BẬT" : "TẮT"}`;
+    });
+
+    document.getElementById("resetViewBtn").addEventListener("click", () => {
+      camera.position.set(3.4, 2.0, 4.4);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+
+    // Tự động đọc kết quả từ index.html nếu có truyền qua localStorage
+    try {
+      const saved = JSON.parse(localStorage.getItem("neuroscan_last_result") || "null");
+      if (saved && saved.class_name && CLASS_META[saved.class_name]) {
+        classSelect.value = saved.class_name;
+        applyPreset(saved.class_name);
+        if (saved.label_vi) labelText.textContent = saved.label_vi;
+        if (Number.isFinite(Number(saved.confidence))) {
+          const pct = (Number(saved.confidence) * 100).toFixed(2) + "%";
+          confidenceText.textContent = pct;
+          confidenceBar.style.width = pct;
+        }
+      } else {
+        applyPreset("meningioma");
+      }
+    } catch {
+      applyPreset("meningioma");
+    }
+
+    window.addEventListener("resize", () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      if (tumorGroup.visible) {
+        const pulse = 1 + Math.sin(t * 3.5) * 0.12;
+        tumorHalo.scale.setScalar(pulse);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
