@@ -1,5 +1,6 @@
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+import os
 import tensorflow as tf
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mobilenet_preprocess
 import numpy as np
@@ -9,6 +10,7 @@ import io
 import base64
 import torch
 import segmentation_models_pytorch as smp
+from transformers import ViTConfig, ViTForImageClassification
 
 # Import module khử nhiễu SwinIR (chạy GPU GTX 1650 Ti)
 from swinir_denoiser import denoise_mri, DEVICE as SWINIR_DEVICE
@@ -44,6 +46,81 @@ unet_model = smp.Unet(
 ).to(UNET_DEVICE)
 unet_model.load_state_dict(torch.load("best_unet_2d.pt", map_location=UNET_DEVICE))
 unet_model.eval()
+
+# Load mô hình ViT-MAE (vit_mae_brain_tumor.pth) theo cờ MODEL_BACKEND ("mae" | "mobilenet")
+MODEL_BACKEND = os.getenv("MODEL_BACKEND", "mae").lower()
+MAE_PATH = "vit_mae_brain_tumor.pth"
+MAE_DEVICE = os.getenv("MAE_DEVICE", UNET_DEVICE)
+
+mae_model = None
+mae_classes = CLASSES
+mae_img_size = 224
+mae_patch_size = 16
+mae_mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
+mae_std = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+mae_missing_count = 0
+mae_unexpected_count = 0
+
+if os.path.exists(MAE_PATH):
+    ckpt = torch.load(MAE_PATH, map_location="cpu", weights_only=False)
+    state_dict = (
+        ckpt["model_state_dict"]
+        if isinstance(ckpt, dict) and "model_state_dict" in ckpt
+        else ckpt
+    )
+
+    if isinstance(ckpt, dict):
+        if ckpt.get("class_names"):
+            mae_classes = list(ckpt["class_names"])
+        if ckpt.get("image_size"):
+            img_sz = ckpt["image_size"]
+            mae_img_size = int(img_sz[0] if isinstance(img_sz, (tuple, list)) else img_sz)
+        if ckpt.get("mean") is not None:
+            mae_mean = np.array(ckpt["mean"], dtype=np.float32).reshape(3, 1, 1)
+        if ckpt.get("std") is not None:
+            mae_std = np.array(ckpt["std"], dtype=np.float32).reshape(3, 1, 1)
+
+    num_labels = (
+        state_dict["classifier.weight"].shape[0]
+        if "classifier.weight" in state_dict
+        else len(mae_classes)
+    )
+    hidden_size = (
+        state_dict["classifier.weight"].shape[1]
+        if "classifier.weight" in state_dict
+        else 768
+    )
+    mae_patch_size = (
+        state_dict["vit.embeddings.patch_embeddings.projection.weight"].shape[-1]
+        if "vit.embeddings.patch_embeddings.projection.weight" in state_dict
+        else 16
+    )
+
+    mae_cfg = ViTConfig(
+        image_size=mae_img_size,
+        patch_size=mae_patch_size,
+        hidden_size=hidden_size,
+        num_hidden_layers=12,
+        num_attention_heads=12 if hidden_size == 768 else max(1, hidden_size // 64),
+        intermediate_size=hidden_size * 4,
+        num_labels=num_labels,
+        attn_implementation="eager",
+    )
+    mae_model = ViTForImageClassification(mae_cfg)
+    missing, unexpected = mae_model.load_state_dict(state_dict, strict=False)
+    mae_missing_count = len(missing)
+    mae_unexpected_count = len(unexpected)
+
+    try:
+        mae_model = mae_model.to(MAE_DEVICE).eval()
+    except RuntimeError:
+        MAE_DEVICE = "cpu"
+        mae_model = mae_model.to(MAE_DEVICE).eval()
+
+    print(
+        f"[MAE] Loaded {MAE_PATH} on {MAE_DEVICE} | classes={mae_classes} | "
+        f"missing={mae_missing_count} unexpected={mae_unexpected_count}"
+    )
 
 
 def find_last_conv_layer(keras_model):
@@ -114,7 +191,50 @@ def to_base64_png(gray_img: np.ndarray) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer).decode('utf-8')
 
 
-def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index: int, alpha: float = 0.45):
+def _overlay_heatmap_smooth(
+    cropped_rgb: np.ndarray,
+    heatmap_01: np.ndarray,
+    alpha: float = 0.50,
+    threshold: float = 0.40,
+    fallback_threshold: float = 0.25,
+    colormap: int = cv2.COLORMAP_INFERNO,
+) -> str:
+    h, w = cropped_rgb.shape[:2]
+    heatmap_resized = cv2.resize(heatmap_01.astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    heatmap_resized = np.clip(heatmap_resized, 0.0, 1.0)
+
+    def _build_strength(thresh_val: float) -> np.ndarray:
+        denom = max(1.0 - thresh_val, 1e-8)
+        s = np.clip((heatmap_resized - thresh_val) / denom, 0.0, 1.0)
+        return cv2.GaussianBlur(s, (9, 9), 0)
+
+    strength = _build_strength(threshold)
+    if float(strength.max()) < 0.08 and fallback_threshold < threshold:
+        strength = _build_strength(fallback_threshold)
+
+    if float(strength.max()) < 1e-4:
+        return rgb_to_base64_png(cropped_rgb)
+
+    heatmap_uint8 = np.uint8(255.0 * strength)
+    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, colormap)
+    heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+
+    alpha_map = (strength * alpha)[..., np.newaxis]
+    base_rgb = cropped_rgb.astype(np.float32)
+    overlay = base_rgb * (1.0 - alpha_map) + heatmap_color_rgb * alpha_map
+    overlay_uint8 = np.clip(overlay, 0, 255).astype(np.uint8)
+    return rgb_to_base64_png(overlay_uint8)
+
+
+def generate_gradcam(
+    img_array: np.ndarray,
+    cropped_rgb: np.ndarray,
+    pred_index: int,
+    alpha: float = 0.50,
+    threshold: float = 0.40,
+    fallback_threshold: float = 0.25,
+    colormap: int = cv2.COLORMAP_INFERNO,
+):
     if LAST_CONV is None:
         return None
 
@@ -153,18 +273,82 @@ def generate_gradcam(img_array: np.ndarray, cropped_rgb: np.ndarray, pred_index:
     conv_outputs = conv_outputs[0]
     heatmap = conv_outputs @ pooled_grads[..., tf.newaxis]
     heatmap = tf.squeeze(heatmap)
-    heatmap = tf.maximum(heatmap, 0) / (tf.math.reduce_max(heatmap) + 1e-8)
-    heatmap_np = heatmap.numpy()
-    heatmap_np = np.where(heatmap_np > 0.3, heatmap_np, 0)  # Bỏ nền mờ, chỉ tô vùng tập trung cao
+    heatmap = tf.maximum(heatmap, 0)
+    max_val = tf.math.reduce_max(heatmap)
+    if float(max_val) < 1e-8:
+        return rgb_to_base64_png(cropped_rgb)
+    heatmap = (heatmap / max_val).numpy().astype(np.float32)
 
-    h, w = cropped_rgb.shape[:2]
-    heatmap_resized = cv2.resize(heatmap_np, (w, h))
-    heatmap_uint8 = np.uint8(255 * heatmap_resized)
-    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
-    heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
+    return _overlay_heatmap_smooth(
+        cropped_rgb,
+        heatmap,
+        alpha=alpha,
+        threshold=threshold,
+        fallback_threshold=fallback_threshold,
+        colormap=colormap,
+    )
 
-    overlay = cv2.addWeighted(cropped_rgb, 1.0 - alpha, heatmap_color_rgb, alpha, 0)
-    return rgb_to_base64_png(overlay)
+
+def generate_mae_attention_rollout(
+    mae_tensor: torch.Tensor,
+    cropped_rgb: np.ndarray,
+    discard_ratio: float = 0.65,
+    alpha: float = 0.45,
+    threshold: float = 0.45,
+    fallback_threshold: float = 0.25,
+    colormap: int = cv2.COLORMAP_INFERNO,
+) -> str:
+    """Tính Attention Rollout cho ViT-MAE để đồng bộ bản đồ chú ý với nhánh phân loại MAE."""
+    with torch.no_grad():
+        outputs = mae_model(mae_tensor, output_attentions=True)
+        attentions = outputs.attentions
+
+    if not attentions:
+        return rgb_to_base64_png(cropped_rgb)
+
+    # attentions: tuple of (B, heads, N, N) -> trung bình theo heads
+    result = torch.eye(attentions[0].size(-1), device=attentions[0].device)
+    for attn in attentions:
+        attn_heads_fused = attn.mean(dim=1)[0]  # (N, N)
+        if discard_ratio > 0:
+            flat = attn_heads_fused.view(-1)
+            k = int(flat.numel() * discard_ratio)
+            if k > 0:
+                thresh_val = torch.topk(flat, k, largest=False).values.max()
+                attn_heads_fused = torch.where(
+                    attn_heads_fused < thresh_val,
+                    torch.zeros_like(attn_heads_fused),
+                    attn_heads_fused,
+                )
+        attn_aug = attn_heads_fused + torch.eye(attn_heads_fused.size(-1), device=attn_heads_fused.device)
+        attn_aug = attn_aug / attn_aug.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+        result = torch.matmul(attn_aug, result)
+
+    # Lấy attention từ CLS token (0) tới các patch (1:)
+    mask = result[0, 1:].detach().cpu().numpy().astype(np.float32)
+    grid_size = mae_img_size // max(mae_patch_size, 1)
+    if mask.size != grid_size * grid_size:
+        side = int(np.sqrt(mask.size))
+        if side * side == mask.size:
+            grid_size = side
+        else:
+            return rgb_to_base64_png(cropped_rgb)
+
+    heatmap = mask.reshape(grid_size, grid_size)
+    heatmap = np.maximum(heatmap, 0.0)
+    max_val = float(heatmap.max())
+    if max_val < 1e-8:
+        return rgb_to_base64_png(cropped_rgb)
+    heatmap = heatmap / max_val
+
+    return _overlay_heatmap_smooth(
+        cropped_rgb,
+        heatmap,
+        alpha=alpha,
+        threshold=threshold,
+        fallback_threshold=fallback_threshold,
+        colormap=colormap,
+    )
 
 
 def generate_unet_heatmap_base64(cropped_rgb: np.ndarray, alpha: float = 0.45) -> str:
@@ -233,13 +417,38 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
     return img_array, cropped
 
 
+def build_mae_tensor(cropped_rgb: np.ndarray) -> torch.Tensor:
+    mae_rgb = cv2.resize(
+        cropped_rgb,
+        (mae_img_size, mae_img_size),
+        interpolation=cv2.INTER_AREA,
+    ).astype(np.float32) / 255.0
+    mae_chw = np.transpose(mae_rgb, (2, 0, 1))
+    mae_norm = (mae_chw - mae_mean) / mae_std
+    return torch.from_numpy(mae_norm).unsqueeze(0).to(MAE_DEVICE)
+
+
+def predict_with_mae(mae_tensor: torch.Tensor):
+    with torch.no_grad():
+        logits = mae_model(mae_tensor).logits
+        probs = torch.softmax(logits, dim=-1)[0].cpu().numpy()
+
+    active_classes = mae_classes if len(mae_classes) == len(probs) else CLASSES
+    return probs, active_classes
+
+
 @app.get("/")
 def home():
     return {
-        "status": "API Phan loai u nao MRI (MobileNetV2 + Auto-Crop + CLAHE + Grad-CAM + U-Net + FFT + SwinIR) dang hoat dong!",
+        "status": "API Phan loai u nao MRI (MobileNetV2 / ViT-MAE + Auto-Crop + CLAHE + Grad-CAM/Rollout + U-Net + FFT + SwinIR) dang hoat dong!",
+        "model_backend": MODEL_BACKEND,
+        "mae_loaded": mae_model is not None,
+        "mae_device": MAE_DEVICE if mae_model is not None else None,
+        "mae_missing_keys": mae_missing_count,
+        "mae_unexpected_keys": mae_unexpected_count,
         "gradcam_layer": str(LAST_CONV),
         "swinir_device": str(SWINIR_DEVICE),
-        "unet_device": str(UNET_DEVICE)
+        "unet_device": str(UNET_DEVICE),
     }
 
 
@@ -248,12 +457,39 @@ async def predict(file: UploadFile = File(...)):
     contents = await file.read()
     img_array, cropped = preprocess_mri_image(contents, target_size=(224, 224))
 
-    preds = model.predict(img_array)[0]
-    idx = int(np.argmax(preds))
-    class_name = CLASSES[idx]
+    use_mae = MODEL_BACKEND == "mae" and mae_model is not None
+    mae_tensor = None
 
-    # Tạo ảnh bản đồ nhiệt Grad-CAM
-    gradcam_image = generate_gradcam(img_array, cropped, idx)
+    if use_mae:
+        mae_tensor = build_mae_tensor(cropped)
+        preds, active_classes = predict_with_mae(mae_tensor)
+        idx = int(np.argmax(preds))
+        class_name = active_classes[idx]
+        gradcam_image = generate_mae_attention_rollout(
+            mae_tensor,
+            cropped,
+            discard_ratio=0.65,
+            alpha=0.45,
+            threshold=0.45,
+            fallback_threshold=0.25,
+            colormap=cv2.COLORMAP_INFERNO,
+        )
+        vis_method = "Attention Rollout (ViT-MAE)"
+    else:
+        preds = model(img_array, training=False).numpy()[0]
+        active_classes = CLASSES
+        idx = int(np.argmax(preds))
+        class_name = active_classes[idx]
+        gradcam_image = generate_gradcam(
+            img_array,
+            cropped,
+            idx,
+            alpha=0.50,
+            threshold=0.40,
+            fallback_threshold=0.25,
+            colormap=cv2.COLORMAP_INFERNO,
+        )
+        vis_method = "Grad-CAM (MobileNetV2)"
 
     # Tạo ảnh bản đồ nhiệt U-Net 2D (best_unet_2d.pt)
     unet_heatmap = generate_unet_heatmap_base64(cropped, alpha=0.45)
@@ -267,14 +503,23 @@ async def predict(file: UploadFile = File(...)):
     denoised_rgb = cv2.cvtColor(denoised_bgr, cv2.COLOR_BGR2RGB)
     denoised_image = rgb_to_base64_png(denoised_rgb)
 
+    cropped_preview_b64 = rgb_to_base64_png(cropped)
+    if gradcam_image is None:
+        gradcam_image = cropped_preview_b64
+
+    probs_list = [float(p) if np.isfinite(p) else 0.0 for p in preds]
+    best_conf = probs_list[idx] if idx < len(probs_list) else 0.0
+
     return {
         "class_name": class_name,
-        "label_vi": LABELS_VI[class_name],
-        "confidence": float(preds[idx]),
-        "probabilities": {cls: float(p) for cls, p in zip(CLASSES, preds)},
-        "cropped_preview": rgb_to_base64_png(cropped),
+        "label_vi": LABELS_VI.get(class_name, class_name),
+        "confidence": best_conf,
+        "probabilities": {cls: val for cls, val in zip(active_classes, probs_list)},
+        "model_backend": "mae" if use_mae else "mobilenet",
+        "vis_method": vis_method,
+        "cropped_preview": cropped_preview_b64,
         "denoised": denoised_image,
         "gradcam": gradcam_image,
         "heatmap": unet_heatmap,
-        "fft": fft_images
+        "fft": fft_images,
     }

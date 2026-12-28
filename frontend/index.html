@@ -15,7 +15,7 @@
       text-rendering: optimizeLegibility;
     }
 
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       margin: 0;
       min-width: 320px;
@@ -168,7 +168,7 @@
 
   <script>
     // Khi test trên máy: giữ 127.0.0.1:8000. Khi push lên GitHub Pages: đổi lại thành link Cloudflare Tunnel!
-    const API_URL = "https://drill-pollution-mining-connecting.trycloudflare.com/predict";
+    const API_URL = "http://127.0.0.1:8000/predict";
     const CLASSES = ["glioma", "meningioma", "notumor", "pituitary"];
     const CLASS_LABELS = {
       glioma: "U thần kinh đệm",
@@ -400,12 +400,16 @@
       });
 
       // --- CỘT 2 (DƯỚI): 2 BẢN ĐỒ NHIỆT ---
+      const visMethodTitle = (typeof data.vis_method === "string" && data.vis_method.trim())
+        ? data.vis_method.trim()
+        : "Vùng chú ý Grad-CAM";
+
       const heatmaps = [];
       if (typeof data.heatmap === "string" && data.heatmap.startsWith("data:image/")) {
         heatmaps.push(["Bản đồ nhiệt U-Net 2D", data.heatmap]);
       }
       if (data.class_name !== "notumor" && typeof data.gradcam === "string" && data.gradcam.startsWith("data:image/")) {
-        heatmaps.push(["Vùng chú ý Grad-CAM", data.gradcam]);
+        heatmaps.push([visMethodTitle, data.gradcam]);
       }
 
       const heatmapWrap = document.createElement("div");
@@ -426,12 +430,15 @@
         heatmapGrid.append(empty);
       }
       heatmapWrap.append(heatmapGrid);
+
+      const note = document.createElement("p");
+      note.className = "mt-2.5 text-[11px] leading-4 text-slate-500";
       if (data.class_name === "notumor") {
-        const note = document.createElement("p");
-        note.className = "mt-2.5 text-[11px] leading-4 text-slate-500";
-        note.textContent = "* Đã ẩn Grad-CAM vì mô hình phân loại dự đoán không có u (chỉ giữ U-Net 2D để đối chiếu).";
-        heatmapWrap.append(note);
+        note.textContent = "* Đã ẩn bản đồ chú ý vì mô hình dự đoán không có u (chỉ giữ U-Net 2D để đối chiếu). Bản đồ định vị chính: U-Net 2D.";
+      } else {
+        note.textContent = `* Bản đồ định vị chính: U-Net 2D. ${visMethodTitle} chỉ minh họa cơ chế chú ý của bộ phân loại.`;
       }
+      heatmapWrap.append(note);
       resultContent.append(heatmapWrap);
 
       // --- CỘT 3: 5 ẢNH XỬ LÝ (Auto-Crop, SwinIR, FFT) ---
