@@ -1,6 +1,7 @@
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 import os
+import re
 import tensorflow as tf
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mobilenet_preprocess
 import numpy as np
@@ -51,15 +52,38 @@ unet_model.eval()
 MODEL_BACKEND = os.getenv("MODEL_BACKEND", "mae").lower()
 MAE_PATH = "vit_mae_brain_tumor.pth"
 MAE_DEVICE = os.getenv("MAE_DEVICE", UNET_DEVICE)
+MAE_STRICT_CHECK = os.getenv("MAE_STRICT_CHECK", "0") == "1"
+MAE_USE_CLAHE = os.getenv("MAE_USE_CLAHE", "1") == "1"
 
 mae_model = None
 mae_classes = CLASSES
+mae_id2label = None
 mae_img_size = 224
 mae_patch_size = 16
 mae_mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 mae_std = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 mae_missing_count = 0
 mae_unexpected_count = 0
+
+
+def _normalize_class_name(name: str) -> str:
+    return str(name).strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+
+
+def _align_probs_to_classes(probs: np.ndarray, source_classes: list[str]) -> tuple[np.ndarray, list[str]]:
+    if len(source_classes) != len(probs):
+        return probs, CLASSES
+    src_norm = [_normalize_class_name(c) for c in source_classes]
+    dst_norm = [_normalize_class_name(c) for c in CLASSES]
+    if src_norm == dst_norm:
+        return probs, CLASSES
+    if set(src_norm) == set(dst_norm):
+        aligned = np.zeros(len(CLASSES), dtype=np.float32)
+        for i, k in enumerate(src_norm):
+            aligned[dst_norm.index(k)] = probs[i]
+        return aligned, CLASSES
+    return probs, list(source_classes)
+
 
 if os.path.exists(MAE_PATH):
     ckpt = torch.load(MAE_PATH, map_location="cpu", weights_only=False)
@@ -70,7 +94,10 @@ if os.path.exists(MAE_PATH):
     )
 
     if isinstance(ckpt, dict):
-        if ckpt.get("class_names"):
+        if isinstance(ckpt.get("id2label"), dict):
+            mae_id2label = {int(k): str(v) for k, v in ckpt["id2label"].items()}
+            mae_classes = [mae_id2label[i] for i in sorted(mae_id2label)]
+        elif ckpt.get("class_names"):
             mae_classes = list(ckpt["class_names"])
         if ckpt.get("image_size"):
             img_sz = ckpt["image_size"]
@@ -107,19 +134,46 @@ if os.path.exists(MAE_PATH):
         attn_implementation="eager",
     )
     mae_model = ViTForImageClassification(mae_cfg)
+    def _remap_mae_state_dict(sd: dict) -> dict:
+        out = {}
+        qkv = {"q_proj": "query", "k_proj": "key", "v_proj": "value"}
+        for k, v in sd.items():
+            nk = k
+            if m := re.match(r"^vit\.layers\.(\d+)\.attention\.(q_proj|k_proj|v_proj)\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.attention.attention.{qkv[m.group(2)]}.{m.group(3)}"
+            elif m := re.match(r"^vit\.layers\.(\d+)\.attention\.o_proj\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.attention.output.dense.{m.group(2)}"
+            elif m := re.match(r"^vit\.layers\.(\d+)\.layernorm_before\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.layernorm_before.{m.group(2)}"
+            elif m := re.match(r"^vit\.layers\.(\d+)\.layernorm_after\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.layernorm_after.{m.group(2)}"
+            elif m := re.match(r"^vit\.layers\.(\d+)\.mlp\.fc1\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.intermediate.dense.{m.group(2)}"
+            elif m := re.match(r"^vit\.layers\.(\d+)\.mlp\.fc2\.(weight|bias)$", nk):
+                nk = f"vit.encoder.layer.{m.group(1)}.output.dense.{m.group(2)}"
+            out[nk] = v
+        return out
+
+    state_dict = _remap_mae_state_dict(state_dict)
+    state_dict = _remap_mae_state_dict(state_dict)
     missing, unexpected = mae_model.load_state_dict(state_dict, strict=False)
     mae_missing_count = len(missing)
     mae_unexpected_count = len(unexpected)
 
+    if MAE_STRICT_CHECK and (mae_missing_count > 0 or mae_unexpected_count > 0):
+        raise RuntimeError(
+            f"[MAE] Checkpoint mismatch: missing={mae_missing_count}, unexpected={mae_unexpected_count}"
+        )
+
     try:
-        mae_model = mae_model.to(MAE_DEVICE).eval()
+        mae_model = mae_model.to(MAE_DEVICE, dtype=torch.float32).eval()
     except RuntimeError:
         MAE_DEVICE = "cpu"
-        mae_model = mae_model.to(MAE_DEVICE).eval()
+        mae_model = mae_model.to(MAE_DEVICE, dtype=torch.float32).eval()
 
     print(
         f"[MAE] Loaded {MAE_PATH} on {MAE_DEVICE} | classes={mae_classes} | "
-        f"missing={mae_missing_count} unexpected={mae_unexpected_count}"
+        f"missing={mae_missing_count} unexpected={mae_unexpected_count} | use_clahe={MAE_USE_CLAHE}"
     )
 
 
@@ -299,8 +353,11 @@ def generate_mae_attention_rollout(
     colormap: int = cv2.COLORMAP_INFERNO,
 ) -> str:
     """Tính Attention Rollout cho ViT-MAE để đồng bộ bản đồ chú ý với nhánh phân loại MAE."""
-    with torch.no_grad():
-        outputs = mae_model(mae_tensor, output_attentions=True)
+    if mae_model is None:
+        return rgb_to_base64_png(cropped_rgb)
+
+    with torch.inference_mode():
+        outputs = mae_model(mae_tensor.float(), output_attentions=True)
         attentions = outputs.attentions
 
     if not attentions:
@@ -368,7 +425,7 @@ def generate_unet_heatmap_base64(cropped_rgb: np.ndarray, alpha: float = 0.45) -
     inp = np.stack([resized, resized, resized], axis=0)  # (3, 224, 224)
     tensor = torch.from_numpy(inp).unsqueeze(0).float().to(UNET_DEVICE)
 
-    with torch.no_grad():
+    with torch.inference_mode():
         logits = unet_model(tensor)
         prob = torch.sigmoid(logits)[0, 0].cpu().numpy()
 
@@ -414,27 +471,29 @@ def preprocess_mri_image(image_bytes: bytes, target_size=(224, 224)):
     img_clahe, cropped = auto_crop_and_clahe(img_np, target_size=target_size)
     img_array = mobilenet_preprocess(img_clahe)
     img_array = np.expand_dims(img_array, axis=0)
-    return img_array, cropped
+    return img_array, cropped, img_clahe
 
 
-def build_mae_tensor(cropped_rgb: np.ndarray) -> torch.Tensor:
+def build_mae_tensor(cropped_rgb: np.ndarray, clahe_rgb: np.ndarray | None = None) -> torch.Tensor:
+    source_rgb = clahe_rgb if (MAE_USE_CLAHE and clahe_rgb is not None) else cropped_rgb
     mae_rgb = cv2.resize(
-        cropped_rgb,
+        source_rgb,
         (mae_img_size, mae_img_size),
         interpolation=cv2.INTER_AREA,
     ).astype(np.float32) / 255.0
     mae_chw = np.transpose(mae_rgb, (2, 0, 1))
     mae_norm = (mae_chw - mae_mean) / mae_std
-    return torch.from_numpy(mae_norm).unsqueeze(0).to(MAE_DEVICE)
+    return torch.from_numpy(mae_norm).unsqueeze(0).to(MAE_DEVICE, dtype=torch.float32)
 
 
 def predict_with_mae(mae_tensor: torch.Tensor):
-    with torch.no_grad():
-        logits = mae_model(mae_tensor).logits
-        probs = torch.softmax(logits, dim=-1)[0].cpu().numpy()
+    if mae_model is None:
+        raise RuntimeError("ViT-MAE model is not loaded")
+    with torch.inference_mode():
+        logits = mae_model(mae_tensor.float()).logits
+        probs = torch.softmax(logits.float(), dim=-1)[0].cpu().numpy()
 
-    active_classes = mae_classes if len(mae_classes) == len(probs) else CLASSES
-    return probs, active_classes
+    return _align_probs_to_classes(probs, mae_classes)
 
 
 @app.get("/")
@@ -446,6 +505,8 @@ def home():
         "mae_device": MAE_DEVICE if mae_model is not None else None,
         "mae_missing_keys": mae_missing_count,
         "mae_unexpected_keys": mae_unexpected_count,
+        "mae_strict_check": MAE_STRICT_CHECK,
+        "mae_use_clahe": MAE_USE_CLAHE,
         "gradcam_layer": str(LAST_CONV),
         "swinir_device": str(SWINIR_DEVICE),
         "unet_device": str(UNET_DEVICE),
@@ -455,13 +516,13 @@ def home():
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
     contents = await file.read()
-    img_array, cropped = preprocess_mri_image(contents, target_size=(224, 224))
+    img_array, cropped, img_clahe = preprocess_mri_image(contents, target_size=(224, 224))
 
     use_mae = MODEL_BACKEND == "mae" and mae_model is not None
     mae_tensor = None
 
     if use_mae:
-        mae_tensor = build_mae_tensor(cropped)
+        mae_tensor = build_mae_tensor(cropped, clahe_rgb=img_clahe)
         preds, active_classes = predict_with_mae(mae_tensor)
         idx = int(np.argmax(preds))
         class_name = active_classes[idx]
